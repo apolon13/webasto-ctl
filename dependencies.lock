@@ -1,0 +1,20 @@
+dependencies:
+  espressif/esp_modem:
+    component_hash: b541c3f5765d3ba062c0d004b9ca6da6d0af908293421c2dbe046c537fb2a011
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.4.0
+  idf:
+    source:
+      type: idf
+    version: 5.3.2
+direct_dependencies:
+- espressif/esp_modem
+manifest_hash: e77a22d98a3c0c2fc945bcff6efe5767198c781e17bfad34af575e61dcb1faa1
+target: esp32
+version: 2.0.0
