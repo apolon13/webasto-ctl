@@ -15,6 +15,7 @@
 #include "esp_netif_sntp.h"
 #include "esp_crt_bundle.h"
 #include "mqtt_client.h"
+#include "esp_tls.h"
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "esp_modem_config.h"
@@ -26,6 +27,21 @@ static nvs_handle_t store;
 static std::atomic<bool> ip{},online{},refresh{};
 static std::atomic<int> signalQ{99},reg{-1};
 static esp_mqtt_client_handle_t mqtt;
+static std::atomic<bool> testing{};
+static std::atomic<int> probeUntil{};
+static void probe(void*){
+    esp_tls_cfg_t options{};
+    options.crt_bundle_attach=esp_crt_bundle_attach;
+    options.timeout_ms=15000;
+    auto tls=esp_tls_init();
+    const char host[]="dev.rightech.io";
+    bool success=tls && esp_tls_conn_new_sync(host,sizeof(host)-1,8883,&options,tls)==1;
+    if(tls) esp_tls_conn_destroy(tls);
+    ESP_LOGI("LINK","TLS 8883 %s",success?"verified":"failed");
+    probeUntil=0;
+    testing=false;
+    vTaskDelete(nullptr);
+}
 static QueueHandle_t inbox,outbox,receipts;
 enum Source {SMS, MQTT, USB};
 struct Request { Source src; char from[18]; char body[65]; sms_store::Slot slot{}; };
@@ -57,8 +73,9 @@ static void telemetry(){
 }
 static void mqttEvent(void*,esp_event_base_t,int32_t id,void* arg){
     auto e=static_cast<esp_mqtt_event_handle_t>(arg);
+    if(id==MQTT_EVENT_ERROR) ESP_LOGE("LINK","MQTT error %d",int(e->error_handle->error_type));
     if(id==MQTT_EVENT_CONNECTED) esp_mqtt_client_subscribe(e->client,topic("cmd").c_str(),1);
-    if(id==MQTT_EVENT_SUBSCRIBED){online=true; refresh=true;}
+    if(id==MQTT_EVENT_SUBSCRIBED){online=true; refresh=true; ESP_LOGI("LINK","MQTT subscribed");}
     if(id==MQTT_EVENT_DISCONNECTED) online=false;
     if(id!=MQTT_EVENT_DATA || e->retain || e->current_data_offset || e->data_len<1 ||
        e->data_len>64 || e->data_len!=e->total_data_len || !e->topic ||
@@ -70,17 +87,21 @@ static void mqttEvent(void*,esp_event_base_t,int32_t id,void* arg){
     if(!xQueueSend(inbox,&r,0)) publish("reply","MOCK ERR BUSY");
 }
 static void network(void*,esp_event_base_t,int32_t id,void*){
-    if(id==IP_EVENT_PPP_GOT_IP) ip=true;
+    if(id==IP_EVENT_PPP_GOT_IP){ip=true; ESP_LOGI("LINK","PPP connected");}
     if(id==IP_EVENT_PPP_LOST_IP) ip=false;
 }
 static void cloud(){
-    if(!config::mqtt || mqtt || !ip) return;
+    if((!config::mqtt && probeUntil<=now()) || mqtt || !ip) return;
     static bool syncing=false;
     if(!syncing){
         esp_sntp_config_t cfg=ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
         syncing=esp_netif_sntp_init(&cfg)==ESP_OK;
     }
     if(time(nullptr)<1735689600) return;
+    if(!config::mqtt){
+        if(!testing.exchange(true) && xTaskCreate(probe,"test_tls",12288,nullptr,4,nullptr)!=pdPASS) testing=false;
+        return;
+    }
     esp_mqtt_client_config_t c{};
     c.broker.address.uri=config::host;
     c.broker.verification.crt_bundle_attach=esp_crt_bundle_attach;
@@ -163,7 +184,14 @@ static void modemTask(void*){
     auto& m=*modem;
     m.set_urc(incoming);
     while(true){
-        while(!at(m,"AT")) { ESP_LOGW("MODEM","waiting for UART");waitms(2000); }
+        while(!at(m,"AT")) {
+            ESP_LOGW("MODEM","recovering UART");
+            if(m.set_mode(modem_mode::AUTODETECT) && m.get_mode()==modem_mode::CMUX_MANUAL_MODE){
+                m.set_mode(modem_mode::CMUX_MANUAL_COMMAND);
+                m.set_mode(modem_mode::CMUX_MANUAL_EXIT);
+            }
+            waitms(2000);
+        }
         at(m,"ATE0");
         string result;
         if(m.at("AT+CPIN?",result,2500)!=command_result::OK || result.find("READY")==string::npos){
@@ -186,9 +214,14 @@ static void modemTask(void*){
                 ESP_LOGI("MODEM","LTE=%d CSQ=%d",status,quality);
                 stats=t+30;
             }
-            if(config::mqtt && !ip && t>=retry && (reg==1||reg==5)){
+            if(!config::mqtt && mux && probeUntil<=t && !testing){
+                ESP_LOGI("LINK","returning to SMS");
+                break;
+            }
+            if((config::mqtt || probeUntil>t) && !ip && t>=retry && (reg==1||reg==5)){
                 if(mux) m.set_mode(modem_mode::COMMAND_MODE);
                 mux=m.set_mode(modem_mode::CMUX_MODE);
+                ESP_LOGI("LINK","CMUX=%d",mux);
                 retry=t+90;
                 if(!mux) m.set_mode(modem_mode::COMMAND_MODE);
                 at(m,"ATE0"); if(!enableSms(m)) break;
@@ -219,7 +252,10 @@ static void dispatch(const Request& req){
     if(sms && ctl.box.owner!=req.from) return;
     auto before=ctl.data.seq;
     string result;
-    if(cmd=="NET") result="MOCK LTE="+to_string(reg.load())+" CSQ="+to_string(signalQ.load())+
+    if(cmd=="LINK" && req.src==USB && !config::mqtt){
+        probeUntil=int(now())+75;
+        result="TLS probe requested";
+    } else if(cmd=="NET") result="MOCK LTE="+to_string(reg.load())+" CSQ="+to_string(signalQ.load())+
         " PPP="+to_string(ip.load())+" MQTT="+to_string(online.load());
     else result=ctl.command(sms,req.from,cmd,now(),esp_random(),saveOwner,req.src==USB);
     if(result.empty()) return;

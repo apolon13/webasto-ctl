@@ -1,0 +1,445 @@
+{
+  "id": "root",
+  "name": "WebastoBox",
+  "active": true,
+  "type": "subsystem",
+  "children": [
+    {
+      "id": "external-software-modules",
+      "name": "External software modules",
+      "active": true,
+      "type": "subsystem",
+      "children": [],
+      "copy": true
+    },
+    {
+      "id": "params",
+      "name": "Телеметрия",
+      "active": true,
+      "type": "subsystem",
+      "children": [
+        {
+          "id": "heater",
+          "name": "Состояние WebastoBox",
+          "active": true,
+          "type": "argument",
+          "source": "state",
+          "dataType": "object",
+          "reference": "webasto/box01/state",
+          "children": [
+            {
+              "id": "wb-mock",
+              "name": "Симулятор",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "boolean",
+              "reference": "heater.mock"
+            },
+            {
+              "id": "wb-model",
+              "name": "Профиль W-Bus",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "string",
+              "reference": "heater.model"
+            },
+            {
+              "id": "wb-state",
+              "name": "Режим",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "string",
+              "reference": "heater.state"
+            },
+            {
+              "id": "wb-seconds",
+              "name": "Осталось, с",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.seconds"
+            },
+            {
+              "id": "wb-temp",
+              "name": "Температура, °C",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.temp"
+            },
+            {
+              "id": "wb-mv",
+              "name": "Питание, мВ",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.mv"
+            },
+            {
+              "id": "wb-locked",
+              "name": "Блокировка",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "boolean",
+              "reference": "heater.locked"
+            },
+            {
+              "id": "wb-fault",
+              "name": "Активная ошибка",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "string",
+              "reference": "heater.fault"
+            },
+            {
+              "id": "wb-last",
+              "name": "Последняя ошибка",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "string",
+              "reference": "heater.last"
+            },
+            {
+              "id": "wb-starts",
+              "name": "Запуски",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.starts"
+            },
+            {
+              "id": "wb-seq",
+              "name": "Номер события",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.seq"
+            },
+            {
+              "id": "wb-csq",
+              "name": "Сигнал CSQ",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.csq"
+            },
+            {
+              "id": "wb-lte",
+              "name": "Регистрация LTE",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.lte"
+            },
+            {
+              "id": "wb-flame",
+              "name": "Пламя",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "boolean",
+              "reference": "heater.flame"
+            },
+            {
+              "id": "wb-power",
+              "name": "Мощность, Вт",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.power"
+            }
+          ]
+        },
+        {
+          "id": "wb-reply",
+          "name": "Ответ на команду",
+          "active": true,
+          "type": "argument",
+          "source": "state",
+          "dataType": "string",
+          "reference": "webasto/box01/reply"
+        },
+        {
+          "id": "wb-event",
+          "name": "Журнал",
+          "active": true,
+          "type": "argument",
+          "source": "state",
+          "dataType": "string",
+          "reference": "webasto/box01/event"
+        }
+      ]
+    },
+    {
+      "id": "cmds",
+      "name": "Управление",
+      "active": true,
+      "type": "subsystem",
+      "children": [
+        {
+          "id": "do-status",
+          "name": "Состояние",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "STATUS",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-net",
+          "name": "Связь",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "NET",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-info",
+          "name": "Модель",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "INFO",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-caps",
+          "name": "Возможности",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "CAPS",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-start-15",
+          "name": "Прогрев 15 мин",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "START 15",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-start-30",
+          "name": "Прогрев 30 мин",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "START 30",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-boost-10",
+          "name": "Догрев 10 мин",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "BOOST 10",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-vent-10",
+          "name": "Вентиляция 10 мин",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "VENT 10",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-extend-5",
+          "name": "Продлить на 5 мин",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "EXTEND 5",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-stop",
+          "name": "Остановить",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "STOP",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-sensors",
+          "name": "Датчики",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "SENSORS",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-actuators",
+          "name": "Исполнительные устройства",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "ACTUATORS",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-stats",
+          "name": "Наработка",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "STATS",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-errors",
+          "name": "Ошибки",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "ERRORS",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-error-1",
+          "name": "Последняя ошибка",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "ERROR 1",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-clear",
+          "name": "Очистить ошибки",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "CLEAR",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-unlock",
+          "name": "Снять блокировку",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "UNLOCK",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-log-1",
+          "name": "Последняя запись",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "LOG 1",
+            "wait": "webasto/box01/reply"
+          }
+        },
+        {
+          "id": "do-log-2",
+          "name": "Предыдущая запись",
+          "active": true,
+          "type": "action",
+          "service": "ric-gate",
+          "command": "publish",
+          "params": {
+            "topic": "webasto/box01/cmd",
+            "payload": "LOG 2",
+            "wait": "webasto/box01/reply"
+          }
+        }
+      ]
+    }
+  ],
+  "base": "mqtt",
+  "description": "ESP32 и A7670E. Телеметрия LTE и управление симулятором W-Bus."
+}
