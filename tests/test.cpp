@@ -55,6 +55,20 @@ int main(){
     string prefix="00000B915155214365F700";
     assert(decodeSms(prefix+"000000000000000004D4E2940A",from,msg) && msg=="TEST" && from==a);
     assert(decodeSms(prefix+"08000000000000000804410442043E043F",from,msg)&&msg=="STOP");
+    // Mixed-case messages through the PDU decoder and SMS dispatcher.
+    Controller sms(a);
+    sms.restore({});
+    auto deliver=[&](string payload){
+        assert(decodeSms(prefix+payload,from,msg));
+        return sms.command(true,from,msg,0,123456,[](string){return false;});
+    };
+    string gsm="0000000000000000", ucs="0800000000000000";
+    assert(deliver(gsm+"06736a985a9f02")=="MOCK OK OFF 0s 5C 12600mV fault=NONE"); // sTaTuS
+    assert(deliver(ucs+"0C044104220430042204430421")==deliver(gsm+"06736a985a9f02")); // сТаТуС
+    assert(deliver(ucs+"1004210442041004400422002000330030").find("STARTING 1800s")!=string::npos); // СтАрТ 30
+    assert(deliver(ucs+"14043f0420043e0414043b04180442042c00200035").find("2100s")!=string::npos); // пРоДлИтЬ 5
+    assert(deliver(gsm+"0473ea1b0a").find("COOLING")!=string::npos); // sToP
+    assert(deliver(ucs+"0A041d043e041c04350420")=="MOCK OWNER "+a); // НоМеР
     assert(!decodeSms(prefix,from,msg));
     assert(!decodeSms("GG",from,msg));
     assert(!decodeSms("0040"+prefix.substr(4)+"000000000000000004D4E2940A",from,msg));
