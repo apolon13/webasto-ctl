@@ -1,6 +1,7 @@
 #include "settings.hpp"
 #include "controller.hpp"
 #include "sms.hpp"
+#include "storage.hpp"
 #include <atomic>
 #include <ctime>
 #include <unistd.h>
@@ -27,8 +28,8 @@ static std::atomic<int> signalQ{99},reg{-1};
 static esp_mqtt_client_handle_t mqtt;
 static QueueHandle_t inbox,outbox,receipts;
 enum Source {SMS, MQTT, USB};
-struct Request { Source src; char from[18]; char body[65]; };
-struct Reply { char to[18]; char body[161]; };
+struct Request { Source src; char from[18]; char body[65]; sms_store::Slot slot{}; };
+struct Reply { char to[18]; char body[161]; sms_store::Slot slot{}; };
 static int64_t now(){return esp_timer_get_time()/1000000;}
 static void waitms(int n){vTaskDelay(pdMS_TO_TICKS(n));}
 static bool saveOwner(const string& s){
@@ -99,6 +100,7 @@ static bool at(DCE& m,const string& cmd){
     string out;
     return m.at(cmd,out,2500)==command_result::OK;
 }
+struct Receipt {bool submitted,removed;};
 struct Notice { char mem[3]; int index; };
 static QueueHandle_t notices;
 static command_result incoming(uint8_t* bytes,size_t len){
@@ -109,32 +111,40 @@ static command_result incoming(uint8_t* bytes,size_t len){
         auto end=s.find('\n',i);
         if(end==string::npos) break;
         if(sscanf(s.c_str()+i,"+CMTI: \"%2[A-Z]\",%d",item.mem,&item.index)==2 &&
-           (string(item.mem)=="SM" || string(item.mem)=="ME" || string(item.mem)=="MT") &&
+           string(item.mem)=="ME" &&
            item.index>=0 && item.index<65536) xQueueSend(notices,&item,0);
         i=end+1;
     }
     return command_result::TIMEOUT;
 }
+static string querySms(DCE& m,const string& cmd){
+    string out;
+    if(m.at_raw(cmd+"\r",out,"\r\nOK\r\n","ERROR",5000)!=command_result::OK) return {};
+    return out;
+}
+static string storage(DCE& m){
+    string out;
+    if(m.at("AT+CPMS?",out,3000)!=command_result::OK) return {};
+    return out;
+}
 static bool enableSms(DCE& m){
-    bool ready=at(m,"AT+CMGF=0") && at(m,"AT+CNMI=2,1,0,0,0");
-    if(ready) ESP_LOGI("SMS","ready: new message notifications");
-    else ESP_LOGE("SMS","CNMI failed");
-    return ready;
+    if(!at(m,"AT+CMGF=0") || !at(m,sms_store::select)) return false;
+    string stores=storage(m);
+    ESP_LOGI("SMS","%s",stores.c_str());
+    if(!sms_store::verified(stores) || !at(m,"AT+CNMI=2,1,0,0,0")) {
+        ESP_LOGE("SMS","storage or CNMI failed"); return false;
+    }
+    ESP_LOGI("SMS","ready: ME notifications");
+    return true;
 }
 static void readSms(DCE& m,const Notice& n){
-    if(!at(m,string("AT+CPMS=\"")+n.mem+"\"")) return;
-    string out;
-    if(m.at_raw("AT+CMGR="+to_string(n.index)+"\r",out,"\r\nOK\r\n","ERROR",5000)!=command_result::OK) return;
-    // Status 0 = unread. Ignore duplicates and never iterate over the user's inbox.
-    auto i=out.find("+CMGR: 0,");
-    if(i==string::npos) return;
-    auto start=out.find("\r\n",i);
-    if(start==string::npos) return;
-    i=start+2;
-    auto end=out.find("\r\n",i);
+    if(string(n.mem)!="ME" || !sms_store::verified(storage(m))) return;
+    auto pdu=sms_store::extract(querySms(m,"AT+CMGR="+to_string(n.index)),0);
     string from,body;
-    if(end==string::npos || !decodeSms(out.substr(i,end-i),from,body)) return;
+    if(!decodeSms(pdu,from,body)) return;
     Request r{SMS,{},{}};
+    r.slot.index=n.index;
+    strcpy(r.slot.pdu,pdu.c_str());
     strcpy(r.from,from.c_str()); strcpy(r.body,body.c_str());
     if(!xQueueSend(inbox,&r,0)) ESP_LOGW("SMS","queue full");
 }
@@ -181,15 +191,20 @@ static void modemTask(void*){
                 mux=m.set_mode(modem_mode::CMUX_MODE);
                 retry=t+90;
                 if(!mux) m.set_mode(modem_mode::COMMAND_MODE);
-                at(m,"ATE0"); enableSms(m);
+                at(m,"ATE0"); if(!enableSms(m)) break;
             }
             Reply msg{};
             if(xQueueReceive(outbox,&msg,0)){
                 bool ok=at(m,"AT+CMGF=1") && at(m,"AT+CSCS=\"GSM\"") &&
                     m.send_sms(msg.to,msg.body)==command_result::OK;
                 ESP_LOGI("SMS","reply %s",ok?"submitted":"failed");
-                xQueueSend(receipts,&ok,0);
-                if(!at(m,"AT+CMGF=0")) break;
+                bool restored=at(m,"AT+CMGF=0");
+                bool removed=sms_store::cleanup(msg.slot,ok && restored,
+                    [&](const string& cmd){return cmd=="AT+CPMS?"?storage(m):querySms(m,cmd);},
+                    [&](const string& cmd){return at(m,cmd);});
+                Receipt receipt{ok,removed};
+                xQueueSend(receipts,&receipt,0);
+                if(!restored) break;
             }
             Notice n{}; if(xQueueReceive(notices,&n,0)) readSms(m,n);
             waitms(250);
@@ -216,6 +231,7 @@ static void dispatch(const Request& req){
     }
     if(sms){
         Reply msg{};
+        msg.slot=req.slot;
         strcpy(msg.to,req.from);
         snprintf(msg.body,sizeof msg.body,"%.160s",result.c_str());
         if(!xQueueSend(outbox,&msg,0)) ESP_LOGW("SMS","reply queue full");
@@ -241,7 +257,7 @@ extern "C" void app_main(){
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT,ESP_EVENT_ANY_ID,network,nullptr));
     inbox=xQueueCreate(12,sizeof(Request)); outbox=xQueueCreate(8,sizeof(Reply));
     notices=xQueueCreate(24,sizeof(Notice));
-    receipts=xQueueCreate(12,sizeof(bool));
+    receipts=xQueueCreate(12,sizeof(Receipt));
     assert(inbox && outbox && notices && receipts);
     ESP_LOGI("BOX","MOCK ONLY UART RX17 TX16 MQTT=%d",config::mqtt);
     BaseType_t created=xTaskCreate(modemTask,"a7670",12288,nullptr,5,nullptr);
@@ -251,9 +267,10 @@ extern "C" void app_main(){
     while(true){
         auto t=now();
         cloud();
-        bool submitted=false;
-        if(xQueueReceive(receipts,&submitted,0)){
-            ctl.record(submitted?"SMS SUBMITTED":"SMS SEND FAILED",t);
+        Receipt receipt{};
+        if(xQueueReceive(receipts,&receipt,0)){
+            ctl.record(!receipt.submitted?"SMS SEND FAILED":
+                (receipt.removed?"SMS SUBMITTED DELETED":"SMS SUBMITTED KEPT"),t);
             persist();
             publish("event",ctl.data.events[(ctl.data.seq-1)%32]);
         }

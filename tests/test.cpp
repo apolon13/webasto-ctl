@@ -1,9 +1,32 @@
+#include "storage.hpp"
 #include "controller.hpp"
 #include "sms.hpp"
 #include <cassert>
 #include <iostream>
 
 int main(){
+    sms_store::Slot slot{7,"AABB"};
+    string stores="+CPMS: \"ME\",1,180,\"ME\",1,180,\"ME\",1,180";
+    string raw="\r\n+CMGR: 1,,2\r\nAABB\r\n\r\nOK\r\n";
+    auto query=[&](string cmd){
+        if(cmd=="AT+CPMS?") return stores;
+        assert(cmd=="AT+CMGR=7");
+        return raw;
+    };
+    int deletes=0;
+    auto erase=[&](string cmd){assert(cmd=="AT+CMGD=7,0");++deletes;return true;};
+    assert(sms_store::cleanup(slot,true,query,erase));
+    assert(!sms_store::cleanup(slot,false,query,erase));
+    raw.replace(raw.find("AABB"),4,"CCCC");
+    assert(!sms_store::cleanup(slot,true,query,erase));
+    raw.replace(raw.find("CCCC"),4,"AABB");
+    raw.replace(raw.find("1,"),1,"0");
+    assert(!sms_store::cleanup(slot,true,query,erase));
+    assert(sms_store::extract(raw,0)=="AABB");
+    raw.replace(raw.find("0,"),1,"1");
+    stores.replace(stores.find("ME"),2,"SM");
+    assert(!sms_store::cleanup(slot,true,query,erase));
+    assert(deletes==1);
     const string a="+15551234567", b="+15559876543";
     Controller c(a);
     c.restore({});
