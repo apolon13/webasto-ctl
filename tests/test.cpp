@@ -1,10 +1,15 @@
 #include "storage.hpp"
 #include "controller.hpp"
+#include "dashboard.hpp"
 #include "sms.hpp"
 #include <cassert>
 #include <iostream>
 
 int main(){
+    assert(dashboard::mode("HEAT")==2 && dashboard::mode("other")==5);
+    assert(dashboard::fault("NONE")==0 && dashboard::fault("other")==3);
+    assert(dashboard::event("#9 boot1 +30s MQTT START 15 OK STARTING")==1);
+    assert(dashboard::event("#9 boot1 +30s MQTT START 15 ERR OFF")==8);
     sms_store::Slot slot{7,"AABB"};
     string stores="+CPMS: \"ME\",1,180,\"ME\",1,180,\"ME\",1,180";
     string raw="\r\n+CMGR: 1,,2\r\nAABB\r\n\r\nOK\r\n";

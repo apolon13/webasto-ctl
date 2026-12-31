@@ -1,5 +1,6 @@
 #include "settings.hpp"
 #include "controller.hpp"
+#include "dashboard.hpp"
 #include "sms.hpp"
 #include "storage.hpp"
 #include <atomic>
@@ -64,10 +65,13 @@ static void telemetry(){
     const auto& b=ctl.box.bus;
     char json[512];
     snprintf(json,sizeof json,
-        R"({"mock":true,"model":"%s","state":"%s","seconds":%d,"temp":%d,"mv":%d,"locked":%s,"fault":"%s","last":"%s","starts":%d,"seq":%u,"csq":%d,"lte":%d,"flame":%s,"power":%d})",
+        R"({"mock":true,"model":"%s","state":"%s","seconds":%d,"temp":%d,"mv":%d,"locked":%s,"fault":"%s","last":"%s","starts":%d,"seq":%u,"csq":%d,"lte":%d,"flame":%s,"power":%d,"modeid":%d,"faultid":%d,"recent":%d,"profile":%d,"eventid":%d,"errors":%d,"sim":1})",
         ctl.id.name.c_str(),b.mode.c_str(),b.left(now()),b.temp,b.mv,b.locked?"true":"false",
         b.active.c_str(),b.history.c_str(),b.starts,unsigned(ctl.data.seq),int(signalQ),int(reg),
-        b.mode=="HEAT"?"true":"false",b.mode=="HEAT"?5000:0);
+        b.mode=="HEAT"?"true":"false",b.mode=="HEAT"?5000:0,
+        dashboard::mode(b.mode),dashboard::fault(b.active),dashboard::fault(b.history),
+        !ctl.id.writable?0:ctl.id.vent?1:2,dashboard::event(ctl.data.events[(ctl.data.seq-1)%32]),
+        int(std::min(8u,unsigned(ctl.data.faults))));
     publish("state",json);
     printf("BOX %s\n",json);
 }
@@ -305,6 +309,7 @@ extern "C" void app_main(){
         cloud();
         Receipt receipt{};
         if(xQueueReceive(receipts,&receipt,0)){
+            refresh=true;
             ctl.record(!receipt.submitted?"SMS SEND FAILED":
                 (receipt.removed?"SMS SUBMITTED DELETED":"SMS SUBMITTED KEPT"),t);
             persist();
@@ -314,7 +319,8 @@ extern "C" void app_main(){
             persist();refresh=true;
             publish("event",ctl.data.events[(ctl.data.seq-1)%32]);
         }
-        if(refresh.exchange(false)||t>=next){telemetry();next=t+60;}
+        if(ctl.box.bus.running() && next>t+15) next=t+15;
+        if(refresh.exchange(false)||t>=next){telemetry();next=t+(ctl.box.bus.mode=="OFF"?60:15);}
         Request r{};
         if(xQueueReceive(inbox,&r,pdMS_TO_TICKS(40))) dispatch(r);
         char c;

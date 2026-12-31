@@ -161,6 +161,359 @@
               "source": "state",
               "dataType": "number",
               "reference": "heater.power"
+            },
+            {
+              "id": "wb-modeid",
+              "name": "Режим работы",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.modeid",
+              "decimalPlaces": 0,
+              "levelEvent": true,
+              "levels": {
+                "type": "range",
+                "value": [
+                  {
+                    "name": "Выключен",
+                    "color": "#137968",
+                    "value": {
+                      "a": "-Infinity",
+                      "b": 0.5
+                    }
+                  },
+                  {
+                    "name": "Запуск",
+                    "color": "#137968",
+                    "value": {
+                      "a": 0.5,
+                      "b": 1.5
+                    }
+                  },
+                  {
+                    "name": "Прогрев",
+                    "color": "#137968",
+                    "value": {
+                      "a": 1.5,
+                      "b": 2.5
+                    }
+                  },
+                  {
+                    "name": "Вентиляция",
+                    "color": "#137968",
+                    "value": {
+                      "a": 2.5,
+                      "b": 3.5
+                    }
+                  },
+                  {
+                    "name": "Продувка",
+                    "color": "#137968",
+                    "value": {
+                      "a": 3.5,
+                      "b": 4.5
+                    }
+                  },
+                  {
+                    "name": "Неизвестно",
+                    "color": "#137968",
+                    "value": {
+                      "a": 4.5,
+                      "b": "Infinity"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "wb-faultid",
+              "name": "Текущий сбой",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.faultid",
+              "decimalPlaces": 0,
+              "levelEvent": true,
+              "levels": {
+                "type": "range",
+                "value": [
+                  {
+                    "name": "Нет ошибок",
+                    "color": "#137968",
+                    "value": {
+                      "a": "-Infinity",
+                      "b": 0.5
+                    }
+                  },
+                  {
+                    "name": "Низкое напряжение",
+                    "color": "#BE4331",
+                    "value": {
+                      "a": 0.5,
+                      "b": 1.5
+                    }
+                  },
+                  {
+                    "name": "Сбой розжига",
+                    "color": "#BE4331",
+                    "value": {
+                      "a": 1.5,
+                      "b": 2.5
+                    }
+                  },
+                  {
+                    "name": "Иной сбой",
+                    "color": "#BE4331",
+                    "value": {
+                      "a": 2.5,
+                      "b": "Infinity"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "wb-recent",
+              "name": "Последний сбой",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.recent",
+              "decimalPlaces": 0,
+              "levelEvent": false,
+              "levels": {
+                "type": "range",
+                "value": [
+                  {
+                    "name": "Нет ошибок",
+                    "color": "#137968",
+                    "value": {
+                      "a": "-Infinity",
+                      "b": 0.5
+                    }
+                  },
+                  {
+                    "name": "Низкое напряжение",
+                    "color": "#BE4331",
+                    "value": {
+                      "a": 0.5,
+                      "b": 1.5
+                    }
+                  },
+                  {
+                    "name": "Сбой розжига",
+                    "color": "#BE4331",
+                    "value": {
+                      "a": 1.5,
+                      "b": 2.5
+                    }
+                  },
+                  {
+                    "name": "Иной сбой",
+                    "color": "#BE4331",
+                    "value": {
+                      "a": 2.5,
+                      "b": "Infinity"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "wb-profile",
+              "name": "Профиль",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.profile",
+              "decimalPlaces": 0,
+              "levelEvent": false,
+              "levels": {
+                "type": "range",
+                "value": [
+                  {
+                    "name": "Неизвестен",
+                    "color": "#137968",
+                    "value": {
+                      "a": "-Infinity",
+                      "b": 0.5
+                    }
+                  },
+                  {
+                    "name": "SIM-COMBI",
+                    "color": "#137968",
+                    "value": {
+                      "a": 0.5,
+                      "b": 1.5
+                    }
+                  },
+                  {
+                    "name": "SIM-HEAT",
+                    "color": "#137968",
+                    "value": {
+                      "a": 1.5,
+                      "b": "Infinity"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "wb-eventid",
+              "name": "Событие ESP32",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.eventid",
+              "decimalPlaces": 0,
+              "levelEvent": true,
+              "levels": {
+                "type": "range",
+                "value": [
+                  {
+                    "name": "Перезапуск",
+                    "color": "#137968",
+                    "value": {
+                      "a": "-Infinity",
+                      "b": 0.5
+                    }
+                  },
+                  {
+                    "name": "Прогрев",
+                    "color": "#137968",
+                    "value": {
+                      "a": 0.5,
+                      "b": 1.5
+                    }
+                  },
+                  {
+                    "name": "Остановка",
+                    "color": "#137968",
+                    "value": {
+                      "a": 1.5,
+                      "b": 2.5
+                    }
+                  },
+                  {
+                    "name": "Вентиляция",
+                    "color": "#137968",
+                    "value": {
+                      "a": 2.5,
+                      "b": 3.5
+                    }
+                  },
+                  {
+                    "name": "Продление",
+                    "color": "#137968",
+                    "value": {
+                      "a": 3.5,
+                      "b": 4.5
+                    }
+                  },
+                  {
+                    "name": "Очистка",
+                    "color": "#137968",
+                    "value": {
+                      "a": 4.5,
+                      "b": 5.5
+                    }
+                  },
+                  {
+                    "name": "Разблокировка",
+                    "color": "#137968",
+                    "value": {
+                      "a": 5.5,
+                      "b": 6.5
+                    }
+                  },
+                  {
+                    "name": "Смена режима",
+                    "color": "#137968",
+                    "value": {
+                      "a": 6.5,
+                      "b": 7.5
+                    }
+                  },
+                  {
+                    "name": "Отказ",
+                    "color": "#BE4331",
+                    "value": {
+                      "a": 7.5,
+                      "b": 8.5
+                    }
+                  },
+                  {
+                    "name": "Ответ SMS",
+                    "color": "#137968",
+                    "value": {
+                      "a": 8.5,
+                      "b": 9.5
+                    }
+                  },
+                  {
+                    "name": "Сбой SMS",
+                    "color": "#BE4331",
+                    "value": {
+                      "a": 9.5,
+                      "b": 10.5
+                    }
+                  },
+                  {
+                    "name": "Другое",
+                    "color": "#137968",
+                    "value": {
+                      "a": 10.5,
+                      "b": "Infinity"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "wb-errors",
+              "name": "Ошибок в памяти",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.errors"
+            },
+            {
+              "id": "wb-sim",
+              "name": "Стенд",
+              "active": true,
+              "type": "argument",
+              "source": "state",
+              "dataType": "number",
+              "reference": "heater.sim",
+              "decimalPlaces": 0,
+              "levelEvent": false,
+              "levels": {
+                "type": "range",
+                "value": [
+                  {
+                    "name": "Нет",
+                    "color": "#137968",
+                    "value": {
+                      "a": "-Infinity",
+                      "b": 0.5
+                    }
+                  },
+                  {
+                    "name": "Симулятор",
+                    "color": "#137968",
+                    "value": {
+                      "a": 0.5,
+                      "b": "Infinity"
+                    }
+                  }
+                ]
+              }
             }
           ]
         },

@@ -10,7 +10,9 @@
     "mock":"boolean","model":"string","state":"string","seconds":"number",
     "temp":"number","mv":"number","locked":"boolean","fault":"string",
     "last":"string","starts":"number","seq":"number","csq":"number",
-    "lte":"number","flame":"boolean","power":"number"
+    "lte":"number","flame":"boolean","power":"number",
+    "modeid":"number","faultid":"number","recent":"number","profile":"number",
+    "eventid":"number","errors":"number","sim":"number"
   },
   "commands": {
     "Состояние":"STATUS","Связь":"NET","Модель":"INFO","Возможности":"CAPS",
