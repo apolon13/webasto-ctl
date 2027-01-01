@@ -150,7 +150,6 @@ static void cloud(){
 struct Receipt {bool submitted,removed;};
 struct Notice { char mem[3]; int index; };
 static QueueHandle_t notices;
-#ifndef CONFIG_IDF_TARGET_ESP32C3
 using esp_modem::command_result;
 using esp_modem::modem_mode;
 using esp_modem::DCE;
@@ -205,8 +204,17 @@ static void readSms(DCE& m,const Notice& n){
 }
 static void modemTask(void*){
     esp_modem_dte_config_t uart=ESP_MODEM_DTE_DEFAULT_CONFIG();
+#ifdef CONFIG_IDF_TARGET_ESP32C3
+    // Seeed XIAO ESP32C3 header D2 (TX), D3 (RX). USB uses the native console.
+    uart.uart_config.port_num=UART_NUM_1;
+    uart.uart_config.tx_io_num=4; uart.uart_config.rx_io_num=5;
+#else
     uart.uart_config.port_num=UART_NUM_2;
     uart.uart_config.tx_io_num=16; uart.uart_config.rx_io_num=17;
+#endif
+    uart.uart_config.baud_rate=115200;
+    ESP_LOGI("MODEM","UART%d TX GPIO%d RX GPIO%d @ 115200",int(uart.uart_config.port_num),
+             int(uart.uart_config.tx_io_num),int(uart.uart_config.rx_io_num));
     uart.uart_config.rts_io_num=-1; uart.uart_config.cts_io_num=-1;
     uart.dte_buffer_size=4096; uart.task_stack_size=6144;
     auto dte=esp_modem::create_uart_dte(&uart);
@@ -228,7 +236,12 @@ static void modemTask(void*){
         }
         at(m,"ATE0");
         string result;
+        if(m.at("AT+CGMM",result,2500)==command_result::OK)
+            ESP_LOGI("MODEM","AT OK model %.48s",result.c_str());
+        else ESP_LOGI("MODEM","AT OK, model unavailable");
+        result.clear();
         if(m.at("AT+CPIN?",result,2500)!=command_result::OK || result.find("READY")==string::npos){
+            ESP_LOGW("MODEM","SIM not ready: %.48s",result.c_str());
             waitms(3000); continue;
         }
         if(!at(m,"AT+CMGF=0")) {waitms(3000);continue;}
@@ -280,7 +293,6 @@ static void modemTask(void*){
         waitms(2000);
     }
 }
-#endif
 static void dispatch(const Request& req){
     string cmd=upper(req.body);
     bool sms=req.src==SMS;
@@ -359,14 +371,12 @@ extern "C" void app_main(){
     heaterPort.begin();
     ESP_LOGI("BOX","REAL EUCD UART1 TX%d RX%d",CONFIG_WEB_TX,CONFIG_WEB_RX);
 #elif CONFIG_IDF_TARGET_ESP32C3
-    ESP_LOGI("BOX","MOCK ONLY ESP32-C3 USB Serial/JTAG, modem disabled");
+    ESP_LOGI("BOX","MOCK ONLY ESP32-C3 USB Serial/JTAG, modem UART1");
 #else
     ESP_LOGI("BOX","MOCK ONLY UART RX17 TX16 MQTT=%d",config::mqtt);
 #endif
-#ifndef CONFIG_IDF_TARGET_ESP32C3
     BaseType_t created=xTaskCreate(modemTask,"a7670",12288,nullptr,5,nullptr);
     assert(created==pdPASS);
-#endif
     int64_t next=0;
     string line;
     while(true){
