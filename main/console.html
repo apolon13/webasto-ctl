@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WebastoBox · Пульт</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1120px;padding:24px;color:#eff5fa;background:#0d141c;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,.row,.pair{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,.pair{justify-content:space-between}
+header{margin-bottom:20px}strong{font-size:21px}b{color:#ffac59}small,label,.dim{font-size:13px;color:#abbdcf}
+#badge{border:1px solid currentColor;padding:4px 10px;border-radius:20px;font-weight:650;font-size:13px}
+main,.grid,.meters{display:grid;gap:14px}main{grid-template-columns:1.55fr 1fr}.grid{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
+section{background:#15212e;border:1px solid #293747;padding:20px;border-radius:18px;min-width:0}.wide{grid-column:1/-1}
+h1,h2,p{margin:0 0 12px}h1{font-size:30px;letter-spacing:-.7px}h2{font-size:17px}
+.meters{grid-template-columns:repeat(3,1fr);margin:18px 0}.meter{min-width:0}.value{font-size:clamp(19px,3vw,30px);font-weight:650}
+.track{height:5px;border-radius:8px;background:#344457;margin-top:8px;overflow:hidden}.track i{display:block;height:100%;background:#57d3ca}
+input,button{padding:10px 14px;border:1px solid #415367;border-radius:10px;background:#243648;color:inherit;font:inherit;min-height:44px}
+button{cursor:pointer;font-weight:550}button:hover{border-color:#b3cde5}button:disabled{opacity:.42;cursor:default}
+.primary{color:#131920;background:#ffa858;border-color:transparent}.stop{background:#632b39;color:#ffd2d4;border-color:#ad5362}
+input{min-width:0;background:#0d1620;flex:1}#minutes{max-width:74px}form{margin-top:12px}
+.good{color:#6edfc5}.bad{color:#ff9e9e}.grid div{background:#101b27;border-radius:10px;padding:12px}.grid span{display:block;font-weight:600;font-size:17px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:290px;overflow:auto;background:#0b141f;color:#a6e4d8;border-radius:10px;padding:12px;font:13px/1.6 ui-monospace,monospace;margin:14px 0 0}
+#faults{margin-bottom:16px;white-space:pre-line}.chips{margin-top:10px;gap:7px}.chips button{font-size:13px;padding:6px 10px;min-height:36px}
+[hidden]{display:none!important}@media(max-width:760px){body{padding:12px}main{grid-template-columns:1fr}section{padding:15px}.grid{grid-template-columns:1fr 1fr}.meters{gap:7px}.meter small{font-size:12px}.row{gap:7px}button{padding:9px 11px}h1{font-size:25px}}
+</style>
+<header><div class="row"><strong><b>◒</b> WebastoBox</strong><span id="badge">Подключение…</span></div><div>Wi-Fi · <b id="timer">—</b></div></header>
+<main>
+<section>
+<div class="pair"><small id="fresh">Ожидание данных</small><span id="flame"></span></div>
+<h1 id="mode">Нет данных</h1>
+<div class="meters" id="meters"></div>
+<div class="row"><label for="minutes">Минут</label><input id="minutes" type="number" value="15" min="1" max="30" required>
+<button class="primary" id="start" disabled>Запустить</button><button data-c="EXTEND 5">+5 мин</button><button class="stop" data-c="STOP">Стоп</button></div>
+</section>
+<section><div class="pair"><h2>Диагностика</h2><span id="lock"></span></div>
+<div id="faults">Память ещё не прочитана</div><div class="row"><button data-c="ERRORS">Прочитать</button><button data-c="ERROR 1">Снимок №1</button><button data-c="CLEAR">Очистить</button></div></section>
+<section class="wide"><div class="pair"><h2>Параметры</h2><small id="net"></small></div><div id="grid" class="grid"></div></section>
+<section class="wide"><h2>Управление и журнал</h2>
+<div class="row chips" id="actions"></div>
+<div class="row chips" id="sim" hidden></div>
+<form id="commands" class="row"><input id="cmd" aria-label="Команда" maxlength="64" required placeholder="STATUS, LOG 2, ERROR 1…" autocomplete="off"><button>Отправить</button></form>
+<pre aria-live="polite" id="log">Здесь появятся ответы контроллера.</pre></section>
+<section class="wide"><div class="pair"><h2>Терминал W-Bus</h2><small id="wireMode">Только чтение</small></div>
+<div class="dim">Введите группу и индекс или полный кадр F4 с контрольной суммой. WIRE содержит эхо и ответ.</div>
+<form id="terminal" class="row"><input id="hex" aria-label="Запрос W-Bus" value="50 05" maxlength="64" required autocomplete="off"><button>Прочитать</button></form>
+<div class="row chips" id="presets"></div><pre id="wire">Ожидание запроса</pre></section>
+</main>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const modes={OFF:'Выключен',HEAT:'Прогрев',STARTING:'Запуск',STOPPING:'Принята команда остановки',COOLING:'Продувка',IDLE:'Пауза',AUX:'Догрев',LOCKED:'Заблокирован',VENT:'Вентиляция',UNKNOWN:'Состояние неизвестно'}
+const faults={NONE:'Нет',UNKNOWN:'Нет данных',LOW_VOLT:'Низкое напряжение',IGNITION:'Ошибка розжига',1:'Неисправность блока управления',2:'Не удалось запустить',3:'Потеря пламени',4:'Высокое напряжение',5:'Пламя до розжига',6:'Перегрев отопителя',7:'Блокировка отопителя',8:'Замыкание дозатора',9:'Замыкание нагнетателя',10:'Замыкание свечи или датчика пламени',11:'Замыкание помпы',12:'Нет связи с климатической установкой',15:'Нет сигнала конфигурации',0x11:'Ошибка кодирования блока',0x12:'Ошибка связи W-Bus',0x13:'Замыкание реле вентилятора салона',0x14:'Замыкание датчика температуры',0x15:'Заклинивание нагнетателя',0x19:'Замыкание системы розжига',0x1a:'Замыкание датчика пламени',0x23:'Блокировка после столкновения',0x24:'Низкий уровень топлива',0x25:'Замыкание подогрева топлива',0x27:'Нарушена масса блока',0x28:'Низкое напряжение бортовой сети',0x29:'Топливо не прокачано',0x2a:'Ошибка радиосообщения',0x2b:'Не настроен Telestart',0x33:'Неверный сигнал пламени',0x57:'Перегрев датчика ОЖ',0x5f:'Аварийное охлаждение',0x83:'Потеря пламени',0x84:'Низкое напряжение',0x85:'Пламя после выключения',0x87:'Постоянная блокировка',0x88:'Неисправность топливного насоса',0x89:'Обрыв цепи нагнетателя',0x8a:'Обрыв цепи свечи или датчика пламени',0x8b:'Обрыв цепи помпы'}
+const hex=n=>'0x'+Number(n).toString(16).padStart(2,'0').toUpperCase()
+const describe=c=>faults[c]||(!Number.isNaN(Number(c))?hex(c)+' · '+(faults[Number(c)]||'Нет расшифровки для этого кода'):'Нет данных')
+const clock=n=>[Math.floor(n/60),n%60].map(x=>String(x).padStart(2,'0')).join(':')
+const text=(id,t)=>$(id).textContent=t
+let expiry=0,live=false,mock=false,loaded=false
+function chips(id,list,raw=false){
+ $(id).replaceChildren()
+ for(const c of list.split('|')){
+  const btn=document.createElement('button')
+  btn.textContent=c
+  btn.onclick=()=>{if(raw)$('hex').value=c;else run(c)}
+  $(id).append(btn)
+ }
+}
+chips('actions','STATUS|INFO|ID|CAPS|HELP|NET|TEMP|VOLT|SENSORS|ACTUATORS|POWER|STATS|DIAG|LOG 1|LOG 2')
+chips('sim','VENT 10|BOOST 10|UNLOCK|TEST FAN|TEST PUMP|TEST GLOW|TEST DOSER|MOCK LOW|MOCK FAULT|MOCK FIX|MOCK COMBI|MOCK HEAT|MOCK UNKNOWN')
+const fields=[['pump','Помпа',' %'],['fan','Нагнетатель',' %'],['glow','Накал',' %'],['doser','Дозатор, код'],['detector','Датчик пламени',' мОм'],['ptc','PTC',' мОм'],['preheat','Подогрев топлива',' Вт'],['power','Мощность',' Вт'],['phase','Фаза'],['step','Шаг'],['components','Компоненты'],['request','Запрос прогрева'],['aux','Догрев'],['owned','Цикл ESP32'],['work','Работа',' мин'],['operating','Эксплуатация',' мин'],['starts','Пуски'],['parkStarts','Прогревы'],['auxStarts','Догревы'],['csq','Сигнал CSQ'],['lte','Регистрация LTE'],['seq','№ события']]
+function draw(s){
+ if(!loaded||s.mock!==mock)chips('presets',s.mock?'50 05|51 0B|56 01':'50 05|50 07|50 0F|50 13|51 0B|56 01|56 02 83',true)
+ loaded=true;mock=s.mock;expiry=Date.now()+1000*s.remaining
+ live=s.valid&&s.age>=0&&s.age<10000
+ text('badge',mock?'MOCK · '+s.model:'W-Bus · '+s.model)
+ $('badge').className=mock?'':'good'
+ $('sim').hidden=!mock
+ text('wireMode',mock?'MOCK · имитация без UART':'EUCD · только чтение')
+ text('net','PPP '+(s.ppp?'✓':'×')+'   MQTT '+(s.mqtt?'✓':'×'))
+ text('fresh',live?'Данные обновлены '+new Date().toLocaleTimeString():'Нет свежих данных отопителя')
+ text('mode',live?modes[s.state]||s.state:modes.UNKNOWN)
+ text('flame',live?(s.flame?'● Есть пламя':'○ Нет пламени'):'—')
+ $('flame').className=s.flame?'good':'dim'
+ text('lock',live?(s.locked?'Блокировка':'Без блокировки'):'—')
+ $('lock').className=s.locked?'bad':'dim'
+ $('start').disabled=!live||s.locked||s.state!=='OFF'||s.fault!=='NONE'
+ $('meters').replaceChildren()
+ for(const [label,value,fraction] of [['Жидкость',s.temp+' °C',s.temp/100],['Питание',(s.mv/1000).toFixed(2)+' В',(s.mv-10000)/5500],['Осталось',clock(s.seconds),s.seconds/(mock?3600:1800)]]){
+  const el=document.createElement('div');el.className='meter'
+  el.innerHTML='<small></small><div class="value"></div><div class="track"><i></i></div>'
+  el.firstChild.textContent=label;el.children[1].textContent=live?value:'—'
+  el.querySelector('i').style.width=(live?Math.min(100,Math.max(0,100*fraction)):0)+'%'
+  $('meters').append(el)
+ }
+ const history=s.codes.map((code,i)=>'#'+(i+1)+'  '+describe(code))
+
+ text('faults',live?'Активная · '+describe(s.fault)+'\nВ памяти · '+(s.errors<0?'нет данных':s.errors)+'\n'+history.join('\n'):'Связь с отопителем не подтверждена')
+ $('faults').className=live&&s.fault==='NONE'?'':'bad'
+ $('grid').replaceChildren()
+ for(const [k,name,unit=''] of fields){
+  if(!(k in s))continue
+  let v=s[k]
+  if(v==null||v===-1||(!live&&!['seq','lte','csq'].includes(k)))v='—'
+  else if(['phase','components'].includes(k))v=hex(v)
+  else if(typeof v==='boolean'||k==='request')v=v?'Да':'Нет'
+  else if(k==='csq'&&v===99)v='—'
+  else v+=unit
+  const cell=document.createElement('div'),title=document.createElement('small'),value=document.createElement('span')
+  title.textContent=name;value.textContent=v;cell.append(title,value);$('grid').append(cell)
+ }
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+async function api(url,body){
+ const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),4500)
+ try{
+  const r=await fetch(url,{headers:{'X-Box':'1'},method:body?'POST':'GET',body,signal:ctrl.signal,cache:'no-store'})
+  const msg=await r.text()
+  if(!r.ok)throw Error(msg)
+  return [r.status,msg]
+ }finally{clearTimeout(timeout)}
+}
+async function run(input,raw=false){
+ const c=input.trim().toUpperCase(),op=c.split(' ')[0],target=raw?'wire':'log'
+ if(!c)return
+ if(!raw&&['START','BOOST','VENT','EXTEND','CLEAR','UNLOCK'].includes(op)){
+  if(!live)return alert('Сначала получите свежие данные')
+  if(!confirm((mock?'Симулятор':'Реальный отопитель')+' · '+c+'\n'+(op==='CLEAR'?'Стереть записи ошибок без возможности восстановления?':mock?'Выполнить команду?':'Машина на открытом воздухе, выхлоп свободен и запуск безопасен?')))return
+ }
+ const log=msg=>text(target,(new Date().toLocaleTimeString()+'  '+c+'  ›  '+msg+'\n'+$(target).textContent).slice(0,6000))
+ try{
+  const [,id]=await api(raw?'/wbus':'/cmd',c)
+  for(let i=0;i<35;i++){
+   await sleep(260)
+   const [status,msg]=await api('/result?id='+id)
+   if(status===200){log(msg);return}
+  }
+  log('Ответ не получен. Проверьте STATUS.')
+ }catch(e){log('Результат не подтверждён · '+e.message)}
+}
+for(const btn of document.querySelectorAll('[data-c]'))btn.onclick=()=>run(btn.dataset.c)
+$('start').onclick=()=>{if($('minutes').reportValidity())run('START '+$('minutes').value)}
+$('commands').onsubmit=e=>{e.preventDefault();run($('cmd').value)}
+$('terminal').onsubmit=e=>{e.preventDefault();run($('hex').value,true)}
+async function poll(){
+ try{draw(JSON.parse((await api('/state'))[1]))}
+ catch{
+  live=false;$('start').disabled=true;text('mode','Нет связи с ESP32');text('fresh','Показания недоступны')
+  for(const id of ['meters','grid','flame','faults','lock','net'])text(id,'')
+ }
+ setTimeout(poll,1500)
+}
+setInterval(()=>text('timer',expiry?clock(Math.max(0,Math.ceil((expiry-Date.now())/1000))):'—'),500)
+poll()
+</script></html>

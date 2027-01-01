@@ -4,6 +4,8 @@
 
 Для штатного отопителя Freelander 2 доступен [драйвер EUCD и инструкция по сборке](docs/esp32-eucd.md). Команды поступают через USB, SMS и MQTT. Обмен с автомобилем проверен через KKL. Испытания ESP32 с преобразователем ещё предстоят. Ниже описан стенд MOCK.
 
+[Веб-пульт на 30 минут и мост MQTT через USB](docs/web.md) · [Единая модель Rightech](rightech/README.md)
+
 ## Сборка стенда
 
 В активированном окружении ESP-IDF 5.3.2 выполните в корне проекта
@@ -11,6 +13,7 @@
 ```sh
 cp -n main/settings.example.hpp main/settings.hpp
 # Заполните owner в формате +7… в локальном settings.hpp.
+python3 tools/console_keys.py
 idf.py set-target esp32
 idf.py build
 idf.py -p /dev/cu.usbserial-10 flash monitor

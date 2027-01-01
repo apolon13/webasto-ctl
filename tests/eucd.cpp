@@ -73,6 +73,17 @@ int main(int argc,char**) {
     bus.match=false;
     assert(cmd("START").find("UNKNOWN")!=string::npos);
     bus.match=true;
+    assert(c.debug("50 05").find("OK TX F4 03 50 05") == 0);
+    assert(c.debug("f4035601a0").find("4F 04 D6 01 00 9C")!=string::npos);
+    for(auto raw:{"24 03 20 FF F8","56 03","F4 03 56 03 A2","50 05 56 03","F4035601FF","510","F4035601A0FF"})
+        assert(c.debug(raw).find("ERR")==0);
+    assert(!bus.on && !bus.clear);
+    assert(console::left(20,20)==1800000 && console::left(0,1799999)==1);
+    assert(!console::left(20,1800020) && !console::left(20,1800021));
+    assert(console::left(UINT32_MAX-10,9)==1799980);
+    for(auto action:{"WEB ON","WEB STATUS","WEB OFF","PHONE","CONFIRM 123456","MOCK FAULT","TEST FAN","UNLOCK","BOOST 5"})
+        assert(!console::allowed(action));
+    assert(console::allowed("TEST FAN",true) && console::allowed("START 1") && console::allowed("STOP"));
     bus.temperature=16;cmd("START");bus.temperature=0;
     bus.mv=11000;cmd("START");bus.mv=12490;
     bus.fault=2;cmd("START");cmd("CLEAR");assert(!bus.clear);

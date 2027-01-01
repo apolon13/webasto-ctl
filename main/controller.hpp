@@ -50,8 +50,8 @@ struct Controller {
         record("AUTO",t); return true;
     }
     template<typename Save>
-    string command(bool sms,string sender,string cmd,int64_t t,unsigned nonce,Save save,bool usb=false){
-        string source=usb?"USB ":(sms?"SMS ":"MQTT ");
+    string command(bool sms,string sender,string cmd,int64_t t,unsigned nonce,Save save,bool usb=false,bool web=false){
+        string source=web?"WEB ":usb?"USB ":(sms?"SMS ":"MQTT ");
         if(sms && sender!=box.owner) return "";
         cmd=upper(cmd);
         tick(t);

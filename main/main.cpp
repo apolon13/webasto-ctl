@@ -1,6 +1,6 @@
 #include "settings.hpp"
 #include "controller.hpp"
-#include "dashboard.hpp"
+#include "device.hpp"
 #include "sms.hpp"
 #include "storage.hpp"
 #include <atomic>
@@ -24,14 +24,13 @@
 #include "cxx_include/esp_modem_api.hpp"
 
 #ifdef CONFIG_WEB_REAL
-#include "eucd.hpp"
 #include "wbus_uart.hpp"
 static wbus::Uart heaterPort;
 static wbus::Live<wbus::Uart> ctl(heaterPort,config::owner);
 #define BOX_PREFIX "WBUS "
 static constexpr char journal[]="logReal";
 #else
-static Controller ctl(config::owner);
+static device::Mock ctl(config::owner);
 #define BOX_PREFIX "MOCK "
 static constexpr char journal[]="log1";
 #endif
@@ -55,22 +54,24 @@ static void probe(void*){
     vTaskDelete(nullptr);
 }
 static QueueHandle_t inbox,outbox,receipts;
-enum Source {SMS, MQTT, USB};
-struct Request { Source src; char from[18]; char body[65]; sms_store::Slot slot{}; int64_t queued=0; };
+enum Source {SMS, MQTT, USB, WEB};
+struct Request { Source src; char from[18]; char body[65]; sms_store::Slot slot{}; int64_t queued=0; uint32_t session=0,ticket=0; bool raw=false; };
 struct Reply { char to[18]; char body[161]; sms_store::Slot slot{}; };
-#ifdef CONFIG_WEB_REAL
 static QueueHandle_t stops;
 static int64_t lastStop=-1;
-#endif
 static bool submit(Request& r) {
-#ifdef CONFIG_WEB_REAL
     r.queued=esp_timer_get_time();
     if(upper(r.body)=="STOP") return xQueueSend(stops,&r,0)==pdTRUE;
-#endif
     return xQueueSend(inbox,&r,0)==pdTRUE;
 }
 static int64_t now(){return esp_timer_get_time()/1000000;}
 static void waitms(int n){vTaskDelay(pdMS_TO_TICKS(n));}
+#if !defined(CONFIG_WEB_REAL) && __has_include("bridge_key.hpp")
+#define MOCK_RELAY
+#include "bridge.hpp"
+#else
+static bool bridging(){return false;}
+#endif
 static bool saveOwner(const string& s){
     return nvs_set_str(store,"owner",s.c_str())==ESP_OK && nvs_commit(store)==ESP_OK;
 }
@@ -79,62 +80,42 @@ static void persist(){
         ESP_LOGE("BOX","journal write failed");
 }
 static string topic(const char* item){
-#ifdef CONFIG_WEB_REAL
-    return string(config::base)+"real/"+item;
-#else
-    return string(config::base)+item;
-#endif
+    return string(config::base)+"v2/"+item;
 }
 static void publish(const char* key,const string& value){
+    if(bridging()) printf("RELAY %s %s\n",key,value.c_str());
     if(online && esp_mqtt_client_enqueue(mqtt,topic(key).c_str(),value.c_str(),value.size(),1,0,true)<0)
         ESP_LOGW("BOX","publish failed");
 }
+static string stateJson(){
+    return device::state(ctl,now(),signalQ.load(),reg.load());
+}
+#include "web.hpp"
 static void telemetry(){
-    const auto& b=ctl.box.bus;
-#ifndef CONFIG_WEB_REAL
-    char json[512];
-    snprintf(json,sizeof json,
-        R"({"mock":true,"model":"%s","state":"%s","seconds":%d,"temp":%d,"mv":%d,"locked":%s,"fault":"%s","last":"%s","starts":%d,"seq":%u,"csq":%d,"lte":%d,"flame":%s,"power":%d,"modeid":%d,"faultid":%d,"recent":%d,"profile":%d,"eventid":%d,"errors":%d,"sim":1})",
-        ctl.id.name.c_str(),b.mode.c_str(),b.left(now()),b.temp,b.mv,b.locked?"true":"false",
-        b.active.c_str(),b.history.c_str(),b.starts,unsigned(ctl.data.seq),int(signalQ),int(reg),
-        b.mode=="HEAT"?"true":"false",b.mode=="HEAT"?5000:0,
-        dashboard::mode(b.mode),dashboard::fault(b.active),dashboard::fault(b.history),
-        !ctl.id.writable?0:ctl.id.vent?1:2,dashboard::event(ctl.data.events[(ctl.data.seq-1)%32]),
-        int(std::min(8u,unsigned(ctl.data.faults))));
-#else
-    char json[900];
-    auto number=[&](int n){return b.valid?to_string(n):string("null");};
-    int len=snprintf(json,sizeof json,
-        R"({"mock":false,"model":"%s","state":"%s","seconds":%d,"temp":%s,"mv":%s,"locked":%s,"fault":"%s","last":"%s","starts":%d,"seq":%u,"csq":%d,"lte":%d,"flame":%s,"power":null,"modeid":%d,"faultid":%d,"recent":%d,"profile":%d,"eventid":%d,"errors":%d,"sim":0,"valid":%s,"phase":%d,"step":%d,"aux":%s,"owned":%s,"detector":%s,"pump":%s,"fan":%s,"glow":%s,"doser":%s,"preheat":%s,"ptc":%s,"work":%d,"operating":%d,"parkStarts":%d,"auxStarts":%d})",
-        ctl.known()?"EUCD":"UNKNOWN",b.mode.c_str(),b.left(now()),number(b.temp).c_str(),number(b.mv).c_str(),
-        !b.valid?"null":b.locked?"true":"false",b.active.c_str(),b.history.c_str(),b.starts,
-        unsigned(ctl.data.seq),int(signalQ),int(reg),!b.valid?"null":b.flame?"true":"false",
-        dashboard::mode(b.mode),dashboard::fault(b.active),dashboard::fault(b.history),
-        ctl.known()?3:0,dashboard::event(ctl.data.events[(ctl.data.seq-1)%32]),ctl.count(),
-        b.valid?"true":"false",b.phase,b.step,!b.valid?"null":b.aux?"true":"false",b.end?"true":"false",
-        number(b.detector).c_str(),number(b.circulation/2).c_str(),number(b.fan/2).c_str(),
-        number(b.glow/2).c_str(),number(b.doser).c_str(),number(b.preheat).c_str(),number(b.ptc).c_str(),
-        b.work,b.operating,b.parkStarts,b.auxStarts);
-    if(len<0 || len>=int(sizeof json)) return;
-#endif
+    auto json=stateJson();
+    if(json.empty()) return;
     publish("state",json);
-    printf("BOX %s\n",json);
+    printf("BOX %s\n",json.c_str());
 }
 static void mqttEvent(void*,esp_event_base_t,int32_t id,void* arg){
     auto e=static_cast<esp_mqtt_event_handle_t>(arg);
     if(id==MQTT_EVENT_ERROR) ESP_LOGE("LINK","MQTT error %d",int(e->error_handle->error_type));
-    if(id==MQTT_EVENT_CONNECTED) esp_mqtt_client_subscribe(e->client,topic("cmd").c_str(),1);
+    if(id==MQTT_EVENT_CONNECTED){
+        esp_mqtt_client_subscribe(e->client,topic("cmd").c_str(),1);
+        esp_mqtt_client_subscribe(e->client,(string(config::base)+"web/cmd").c_str(),1);
+    }
     if(id==MQTT_EVENT_SUBSCRIBED){online=true; refresh=true; ESP_LOGI("LINK","MQTT subscribed");}
     if(id==MQTT_EVENT_DISCONNECTED) online=false;
     if(id!=MQTT_EVENT_DATA || e->retain || e->current_data_offset || e->data_len<1 ||
-       e->data_len>64 || e->data_len!=e->total_data_len || !e->topic ||
-       string(e->topic,e->topic_len)!=topic("cmd")) return;
+       e->data_len>64 || e->data_len!=e->total_data_len || !e->topic) return;
+    string channel(e->topic,e->topic_len);
+    bool webOnly=channel==string(config::base)+"web/cmd";
+    if(!webOnly && channel!=topic("cmd")) return;
     Request r{MQTT,{},{}};
     string cmd(e->data,e->data_len);
+    if(webOnly && upper(cmd).rfind("WEB ",0)!=0) return;
     if(!commandText(cmd)) { publish("reply",BOX_PREFIX "ERR FORMAT"); return; }
-#ifdef CONFIG_WEB_REAL
-    if(e->dup && upper(cmd)!="STOP") {publish("reply","WBUS ERR DUP");return;}
-#endif
+    if(e->dup && upper(cmd)!="STOP") {publish("reply",BOX_PREFIX "ERR DUP");return;}
     memcpy(r.body,cmd.data(),cmd.size());
     if(!submit(r)) publish("reply",BOX_PREFIX "ERR BUSY");
 }
@@ -302,23 +283,31 @@ static void dispatch(const Request& req){
     string cmd=upper(req.body);
     bool sms=req.src==SMS;
     if(sms && ctl.box.owner!=req.from) return;
-#ifdef CONFIG_WEB_REAL
     auto us=esp_timer_get_time();
     auto op=cmd.substr(0,cmd.find(' '));
+    if(req.src==WEB && !console::current(req.session)) return;
+    if(op=="WEB" && req.src==MQTT){
+        string reply=us-req.queued>10000000?"ERR STALE":console::command(cmd);
+        console::notify(reply);
+        return;
+    }
+    if(req.src==WEB && req.raw){
+        console::finish(req.ticket,us-req.queued>3000000?"ERR STALE":ctl.debug(cmd));
+        return;
+    }
     if(cmd=="STOP") lastStop=us;
-    bool stale=req.src!=USB && (op=="START" || op=="EXTEND" || op=="CLEAR") &&
+    bool stale=req.src!=USB && (op=="START" || op=="EXTEND" || op=="CLEAR" || op=="BOOST" || op=="VENT") &&
                (req.queued<=lastStop || us-req.queued>10000000);
-#endif
     auto before=ctl.data.seq;
     string result;
-    if(cmd=="LINK" && req.src==USB && !config::mqtt){
+    if(op=="WEB") result=BOX_PREFIX "ERR MQTT ONLY";
+    else if(cmd=="LINK" && req.src==USB && !config::mqtt){
         probeUntil=int(now())+75;
         result="TLS probe requested";
     } else if(cmd=="NET") result=BOX_PREFIX "LTE="+to_string(reg.load())+" CSQ="+to_string(signalQ.load())+
-        " PPP="+to_string(ip.load())+" MQTT="+to_string(online.load());
-#ifdef CONFIG_WEB_REAL
-    else if(stale) result="WBUS ERR STALE";
-#endif
+        " PPP="+to_string(ip.load())+" MQTT="+to_string(online.load() || bridging());
+    else if(stale) result=BOX_PREFIX "ERR STALE";
+    else if(req.src==WEB) result=ctl.command(false,"",cmd,now(),0,saveOwner,false,true);
     else result=ctl.command(sms,req.from,cmd,now(),esp_random(),saveOwner,req.src==USB);
     if(result.empty()) return;
     if(sms && before==ctl.data.seq && cmd!="LOG" && cmd.rfind("LOG ",0)!=0)
@@ -326,6 +315,11 @@ static void dispatch(const Request& req){
     if(before!=ctl.data.seq) {
         persist();
         publish("event",ctl.data.events[(ctl.data.seq-1)%32]);
+    }
+    if(req.src==WEB){
+        console::finish(req.ticket,result);
+        if(before!=ctl.data.seq) refresh=true;
+        return;
     }
     if(sms){
         Reply msg{};
@@ -357,9 +351,9 @@ extern "C" void app_main(){
     notices=xQueueCreate(24,sizeof(Notice));
     receipts=xQueueCreate(12,sizeof(Receipt));
     assert(inbox && outbox && notices && receipts);
-#ifdef CONFIG_WEB_REAL
     stops=xQueueCreate(3,sizeof(Request));
     assert(stops);
+#ifdef CONFIG_WEB_REAL
     heaterPort.begin();
     ESP_LOGI("BOX","REAL EUCD UART1 TX%d RX%d",CONFIG_WEB_TX,CONFIG_WEB_RX);
 #else
@@ -381,26 +375,29 @@ extern "C" void app_main(){
             publish("event",ctl.data.events[(ctl.data.seq-1)%32]);
         }
         Request r{};
-#ifdef CONFIG_WEB_REAL
         if(xQueueReceive(stops,&r,0)) dispatch(r);
-#endif
         if(ctl.tick(t)){
             persist();refresh=true;
             publish("event",ctl.data.events[(ctl.data.seq-1)%32]);
         }
+        console::update();
         if(ctl.box.bus.running() && next>t+15) next=t+15;
         if(refresh.exchange(false)||t>=next){telemetry();next=t+(ctl.box.bus.mode=="OFF"?60:15);}
         if(xQueueReceive(inbox,&r,pdMS_TO_TICKS(40))) dispatch(r);
         char c;
         for(int i=0;i<65 && read(STDIN_FILENO,&c,1)==1;i++){
             if(c=='\n'||c=='\r'){
+#ifdef MOCK_RELAY
+                if(line=="BRIDGE" || line.rfind("@",0)==0) bridgeLine(line);
+                else
+#endif
                 if(commandText(line)){
                     Request local{USB,{},{}};
                     strcpy(local.body,line.c_str());dispatch(local);
                 }
                 line.clear();
                 break;
-            }else if(line.size()<65) line+=c;
+            }else if(line.size()<99) line+=c;
         }
     }
 }

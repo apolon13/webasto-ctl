@@ -1,6 +1,7 @@
 #pragma once
 #include "controller.hpp"
 #include "wbus.hpp"
+#include "web_policy.hpp"
 
 namespace wbus {
 inline string hex(int n) {
@@ -30,6 +31,7 @@ struct Reading {
 template<class Port>
 class Live {
 public:
+    static constexpr bool simulated=false;
     struct RealBox : Ownership {using Ownership::Ownership; Reading bus;};
     RealBox box;
     Snapshot data;
@@ -37,6 +39,7 @@ private:
     Port& port;
     Link<Port> link;
     Reading& b;
+    int64_t watchingUntil=0;
     int64_t nextPoll=0,nextKeep=0,nextFaults=0,nextStats=0,lastRead=-60000;
     bool identified=false,unsafe=false;
     Bytes faults;
@@ -205,6 +208,32 @@ private:
 public:
     explicit Live(Port& p,const string& owner):box(owner),port(p),link{p},b(box.bus){}
     int count() const {return faults.empty()?-1:faults[0];}
+    void watch() {
+        auto ms=port.ms();
+        if(ms>=watchingUntil && !b.running()) nextPoll=0;
+        watchingUntil=ms+6000;
+    }
+    int64_t age() const { return b.valid?port.ms()-lastRead:-1; }
+    string codes() const {
+        string out="[";
+        for(size_t j=1;j<faults.size();j+=2) {
+            if(j>1) out+=",";
+            out+=to_string(faults[j]);
+        }
+        return out+"]";
+    }
+    string debug(const string& query) {
+        auto body=console::diagnostic(query);
+        if(body.empty()) return "ERR READ ONLY OR INVALID FRAME";
+        if(urgent()) return "ERR BUSY";
+        if(!connect()) return "ERR PROFILE UNKNOWN";
+        auto tx=frame(0xf4,body);
+        auto wire=port.exchange(tx);
+        Bytes result;
+        bool ok=decode(tx,wire,result);
+        return string(ok?"OK":"ERR INVALID OR MISSING REPLY")+" TX "+console::dump(tx)+
+               " WIRE "+console::dump(wire)+(ok?" DATA "+console::dump(result):"");
+    }
     bool known() const {return identified;}
     void record(const string& what,int64_t t) {
         auto& e=data.events[data.seq%32];
@@ -236,7 +265,7 @@ public:
         else {
             if(ms>=nextFaults && !urgent() && !refreshFaults()) unknown();
             if(b.valid && ms>=nextStats && !urgent() && !stats()) nextStats=ms+30000;
-            if(b.valid) nextPoll=ms+(b.running()?2000:60000);
+            if(b.valid) nextPoll=ms+(b.running()?2000:ms<watchingUntil?3000:60000);
         }
         string event;
         if(!b.valid) {
@@ -258,7 +287,7 @@ public:
         return true;
     }
     template<class Save>
-    string command(bool sms,const string& sender,string cmd,int64_t t,unsigned nonce,Save save,bool usb=false) {
+    string command(bool sms,const string& sender,string cmd,int64_t t,unsigned nonce,Save save,bool usb=false,bool web=false) {
         if(sms && (box.owner.empty() || sender!=box.owner)) return "";
         if(!commandText(cmd)) return "WBUS ERR FORMAT";
         cmd=upper(cmd);
@@ -272,7 +301,7 @@ public:
         bool priv=op=="PHONE"||op=="CONFIRM";
         string out=priv?box.change(sms,cmd,t,nonce,save):run(cmd);
         if(priv || op=="START" || op=="STOP" || op=="EXTEND" || op=="CLEAR" || out.rfind("ERR",0)==0)
-            record(string(usb?"USB ":sms?"SMS ":"MQTT ")+op+(out.rfind("ERR",0)==0?" ERR":" OK"),sec());
+            record(string(web?"WEB ":usb?"USB ":sms?"SMS ":"MQTT ")+op+(out.rfind("ERR",0)==0?" ERR":" OK"),sec());
         return "WBUS "+out;
     }
 };

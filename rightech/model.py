@@ -1,6 +1,5 @@
 """Generate JSON for the Rightech model Code tab."""
 import json
-import sys
 from pathlib import Path
 
 here = Path(__file__).parent
@@ -11,28 +10,13 @@ names = ["Симулятор", "Профиль W-Bus", "Режим", "Остал
          "Режим работы", "Текущий сбой", "Последний сбой", "Профиль", "Событие ESP32",
          "Ошибок в памяти", "Стенд"]
 
-real = "--real" in sys.argv
-if real:
-    for key in ("topic", "reply_topic", "state", "events"):
-        prefix, suffix = cfg[key].rsplit("/", 1)
-        cfg[key] = prefix + "/real/" + suffix
-    cfg["commands"] = {name: cmd for name, cmd in cfg["commands"].items()
-                       if cmd.split()[0] not in {"BOOST", "VENT", "UNLOCK"}}
-    cfg["commands"]["Ошибка 1"] = cfg["commands"].pop("Последняя ошибка")
-    names[8] = "Первый код в памяти"
-    names[17] = "Ошибка в памяти"
-    names[14] = "Тепловая мощность недоступна"
-    extra = [
-        ("valid", "Получены данные W-Bus"), ("phase", "Код фазы"), ("step", "Шаг"),
-        ("aux", "Запрос догрева"), ("owned", "Прогрев от ESP32"),
-        ("detector", "Датчик пламени, мОм"), ("pump", "Помпа, %"),
-        ("fan", "Нагнетатель, %"), ("glow", "Накал, %"),
-        ("doser", "Команда дозатора, код"), ("preheat", "Подогрев топлива, Вт"),
-        ("ptc", "PTC, мОм"), ("work", "Работа, мин"), ("operating", "Эксплуатация, мин"),
-        ("parkStarts", "Пуски прогрева"), ("auxStarts", "Пуски догрева")]
-    for field, title in extra:
-        cfg["arguments"][field] = "boolean" if field in {"owned", "aux", "valid"} else "number"
-        names.append(title)
+names[8] = "Первый код в памяти"
+names[17] = "Ошибка в памяти"
+names.extend(["Данные получены", "Код фазы", "Шаг", "Запрос догрева", "Цикл ESP32",
+              "Датчик пламени, мОм", "Помпа, %", "Нагнетатель, %", "Накал, %",
+              "Команда дозатора, код", "Подогрев топлива, Вт", "PTC, мОм", "Работа, мин",
+              "Эксплуатация, мин", "Пуски прогрева", "Пуски догрева", "Маска компонентов",
+              "Запрос прогрева"])
 
 def group(key, name, children):
     return dict(id=key, name=name, active=True, type="subsystem", children=children)
@@ -54,11 +38,10 @@ labels = {
                 "Очистка", "Разблокировка", "Смена режима", "Отказ", "Ответ SMS",
                 "Сбой SMS", "Другое"],
 }
-if real:
-    labels["profile"].append("EUCD 3.3")
-    labels["modeid"].extend(["Догрев", "Пауза", "Блокировка", "Принята команда OFF"])
-    errors[2] = "Потеря пламени"
-    errors.append("Нет данных")
+labels["profile"].append("EUCD 3.3")
+labels["modeid"].extend(["Догрев", "Пауза", "Блокировка", "Принята команда OFF"])
+errors[2] = "Сбой розжига или потеря пламени"
+errors.append("Нет данных")
 for item in state["children"]:
     key = item["reference"].split(".")[-1]
     if key not in labels:
@@ -78,10 +61,13 @@ commands = [dict(id="do-"+value.lower().replace(" ", "-"), name=name, active=Tru
                  type="action", service="ric-gate", command="publish",
                  params=dict(topic=cfg["topic"], payload=value, wait=cfg["reply_topic"]))
             for name, value in cfg["commands"].items()]
+for suffix,title in [("ON","Веб-пульт на 30 минут"),("STATUS","Статус веб-пульта"),("OFF","Выключить веб-пульт")]:
+    commands.append(dict(id="do-web-"+suffix.lower(),name=title,active=True,type="action",
+                         service="ric-gate",command="publish",
+                         params=dict(topic="webasto/box01/web/cmd",payload="WEB "+suffix,
+                                     wait="webasto/box01/web/reply")))
 model = group("root", "WebastoBox", [
     dict(group("external-software-modules", "External software modules", []), copy=True),
     params, group("cmds", "Управление", commands)])
-model.update(base="mqtt", description="ESP32 и A7670E. Телеметрия LTE и управление симулятором W-Bus.")
-if real:
-    model.update(name="WebastoBox EUCD", description="Физическая Webasto · W-Bus 3.3")
-(here / ("WebastoBox-EUCD.json" if real else "WebastoBox.json")).write_text(json.dumps(model, ensure_ascii=False, indent=2)+"\n")
+model.update(base="mqtt", description="ESP32 и A7670E · Общая модель MOCK и W-Bus EUCD")
+(here / "WebastoBox.json").write_text(json.dumps(model, ensure_ascii=False, indent=2)+"\n")
