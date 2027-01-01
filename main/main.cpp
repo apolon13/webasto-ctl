@@ -202,6 +202,35 @@ static void readSms(DCE& m,const Notice& n){
     strcpy(r.from,from.c_str()); strcpy(r.body,body.c_str());
     if(!submit(r)) ESP_LOGW("SMS","queue full");
 }
+class A7670 : public esp_modem::SIM7600 {
+public:
+    using SIM7600::SIM7600;
+    bool setup_data_mode() override {
+        // A newly opened CMUX channel can miss the first echo-off command.
+        for(int attempt=1;attempt<=4;++attempt){
+            auto rc=set_echo(false);
+            if(rc==command_result::OK){
+                ESP_LOGI("LINK","CMUX ATE0 OK attempt %d",attempt);
+                if(set_pdp_context(*pdp)==command_result::OK) return true;
+                ESP_LOGW("LINK","CGDCONT failed");
+                return false;
+            }
+            ESP_LOGW("LINK","CMUX ATE0 %s attempt %d",rc==command_result::TIMEOUT?"timeout":"failed",attempt);
+            if(attempt==3){
+                waitms(1100);
+                auto escape=set_command_mode();
+                ESP_LOGI("LINK","CMUX escape ACK=%d",int(escape==command_result::OK));
+                waitms(1100);
+            }else waitms(400);
+        }
+        return false;
+    }
+    command_result set_data_mode() override {
+        auto rc=SIM7600::set_data_mode();
+        ESP_LOGI("LINK","ATD*99# %s",rc==command_result::OK?"connected":rc==command_result::TIMEOUT?"timeout":"failed");
+        return rc;
+    }
+};
 static void modemTask(void*){
     esp_modem_dte_config_t uart=ESP_MODEM_DTE_DEFAULT_CONFIG();
 #ifdef CONFIG_IDF_TARGET_ESP32C3
@@ -221,7 +250,7 @@ static void modemTask(void*){
     esp_netif_config_t ppp=ESP_NETIF_DEFAULT_PPP();
     auto net=esp_netif_new(&ppp);
     esp_modem_dce_config_t cfg=ESP_MODEM_DCE_DEFAULT_CONFIG(config::apn);
-    auto modem=esp_modem::create_SIM7600_dce(&cfg,dte,net);
+    auto modem=std::make_unique<DCE>(dte,std::make_shared<A7670>(dte,&cfg),net);
     assert(modem);
     auto& m=*modem;
     m.set_urc(incoming);
@@ -268,9 +297,17 @@ static void modemTask(void*){
             if((config::mqtt || probeUntil>t) && !ip && t>=retry && (reg==1||reg==5)){
                 if(mux) m.set_mode(modem_mode::COMMAND_MODE);
                 mux=m.set_mode(modem_mode::CMUX_MODE);
-                ESP_LOGI("LINK","CMUX=%d",mux);
+                ESP_LOGI("LINK","CMUX data setup=%d",mux);
                 retry=t+90;
-                if(!mux) m.set_mode(modem_mode::COMMAND_MODE);
+                if(!mux){
+                    ESP_LOGW("LINK","Data session failed, modem mode=%d",int(m.get_mode()));
+                    m.set_mode(modem_mode::COMMAND_MODE);
+                    for(auto query:{"AT+CEER","AT+CGATT?","AT+CGACT?"}){
+                        string diagnostic;
+                        if(m.at(query,diagnostic,2000)==command_result::OK)
+                            ESP_LOGI("LINK","%s %.96s",query,diagnostic.c_str());
+                    }
+                }
                 at(m,"ATE0"); if(!enableSms(m)) break;
             }
             Reply msg{};
