@@ -11,6 +11,9 @@
 #include "freertos/queue.h"
 #include "esp_event.h"
 #include "esp_timer.h"
+#include "eco.hpp"
+#include "esp_pm.h"
+#include "esp_private/esp_clk.h"
 #include "esp_random.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -143,6 +146,7 @@ static void cloud(){
     c.credentials.username=config::user;
     c.credentials.authentication.password=config::password;
     c.network.reconnect_timeout_ms=10000;
+    c.session.keepalive=eco::mqttKeepaliveSec;
     mqtt=esp_mqtt_client_init(&c);
     if(!mqtt) return;
     ESP_ERROR_CHECK(esp_mqtt_client_register_event(mqtt,MQTT_EVENT_ANY,mqttEvent,nullptr));
@@ -331,6 +335,23 @@ static void modemTask(void*){
         waitms(2000);
     }
 }
+// Only the application task changes the CPU clock. Keep APB at 80 MHz
+// and both UARTs awake, including while PPP and SMS share the modem.
+static int64_t fastUntil=30;
+static void cpuStandby(bool idle){
+    static int applied=0;
+    int target=idle?80:160;
+    if(target==applied) return;
+    esp_pm_config_t pm{};
+    pm.min_freq_mhz=pm.max_freq_mhz=target;
+    esp_err_t err=esp_pm_configure(&pm);
+    applied=target;
+    if(err!=ESP_OK){
+        ESP_LOGW("ECO","CPU change unavailable: %s",esp_err_to_name(err));
+        return;
+    }
+    ESP_LOGI("ECO","%s CPU=%d MHz",idle?"standby":"active",int(esp_clk_cpu_freq()/1000000));
+}
 static void dispatch(const Request& req){
     string cmd=upper(req.body);
     bool sms=req.src==SMS;
@@ -338,6 +359,8 @@ static void dispatch(const Request& req){
     auto us=esp_timer_get_time();
     auto op=cmd.substr(0,cmd.find(' '));
     if(req.src==WEB && !console::current(req.session)) return;
+    cpuStandby(false);
+    fastUntil=now()+eco::commandHoldSec;
     if(op=="WEB" && req.src==MQTT){
         string reply=us-req.queued>10000000?"ERR STALE":console::command(cmd);
         console::notify(reply);
@@ -416,6 +439,7 @@ extern "C" void app_main(){
 #endif
     BaseType_t created=xTaskCreate(modemTask,"a7670",12288,nullptr,5,nullptr);
     assert(created==pdPASS);
+    cpuStandby(false);
     int64_t next=0;
     string line;
     while(true){
@@ -436,8 +460,12 @@ extern "C" void app_main(){
             publish("event",faults::annotate(ctl.data.events[(ctl.data.seq-1)%32],false));
         }
         console::update();
-        if(ctl.box.bus.running() && next>t+15) next=t+15;
-        if(refresh.exchange(false)||t>=next){telemetry();next=t+(ctl.box.bus.mode=="OFF"?60:15);}
+        bool off=ctl.box.bus.mode=="OFF" && !ctl.box.bus.running();
+        bool web=console::phase!=console::OFF;
+        cpuStandby(eco::standby(t,fastUntil,off,web));
+        auto interval=eco::reportSec(off,web);
+        if(next>t+interval) next=t+interval;
+        if(refresh.exchange(false)||t>=next){telemetry();next=t+interval;}
         if(xQueueReceive(inbox,&r,pdMS_TO_TICKS(40))) dispatch(r);
         char c;
         for(int i=0;i<65 && read(STDIN_FILENO,&c,1)==1;i++){

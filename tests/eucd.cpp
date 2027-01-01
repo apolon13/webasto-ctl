@@ -64,6 +64,41 @@ int main(int argc,char**) {
     auto q=bytes("240444200044");
     for(auto raw:{"240444200044","2404442000444203c40084","2404442000444203c400","2404442000444f03c40088"})
         assert(!decode(q,bytes(raw),reply));
+    assert(eco::standby(30,30,true,false));
+    assert(!eco::standby(29,30,true,false));
+    assert(!eco::standby(31,30,true,true));
+    assert(!eco::standby(31,30,false,false));
+    assert(eco::reportSec(true,false)==600 && eco::reportSec(false,false)==15);
+    assert(eco::pollMs(true,false)==2000 && eco::pollMs(false,true)==3000);
+    assert(eco::pollMs(false,false)==120000);
+    // A remote start can occur between polls. A direct query must bypass
+    // the idle timer and immediately restore active sampling.
+    {
+        Fake remote;
+        Live<Fake> idle(remote,"");
+        idle.restore({});
+        idle.tick(0);
+        assert(idle.box.bus.mode=="OFF");
+        remote.t=60000;
+        remote.flame=true; remote.phase=6;
+        idle.tick(60);
+        assert(idle.box.bus.mode=="OFF" && idle.age()==60000);
+        auto status=idle.command(false,"","STATUS",60,0,[](string){return false;});
+        assert(status.find("HEAT")!=string::npos && idle.age()==0);
+        remote.t+=2000;
+        idle.tick(62);
+        assert(idle.age()==0);
+    }
+    {
+        Fake remote;
+        Live<Fake> idle(remote,"");
+        idle.restore({});
+        idle.tick(0);
+        remote.t=120000;
+        remote.flame=true; remote.phase=6;
+        idle.tick(120);
+        assert(idle.box.bus.mode=="HEAT");
+    }
     Fake bus;
     Live<Fake> c(bus,"+15551234567");
     c.restore({});

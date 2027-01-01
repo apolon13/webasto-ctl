@@ -1,6 +1,7 @@
 #pragma once
 #include "controller.hpp"
 #include "faults.hpp"
+#include "eco.hpp"
 #include "wbus.hpp"
 #include "web_policy.hpp"
 
@@ -274,7 +275,7 @@ public:
         else {
             if(ms>=nextFaults && !urgent() && !refreshFaults()) unknown();
             if(b.valid && ms>=nextStats && !urgent() && !stats()) nextStats=ms+30000;
-            if(b.valid) nextPoll=ms+(b.running()?2000:ms<watchingUntil?3000:60000);
+            if(b.valid) nextPoll=ms+eco::pollMs(b.running(),ms<watchingUntil);
         }
         string event;
         if(!b.valid) {
