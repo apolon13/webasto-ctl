@@ -96,11 +96,36 @@ struct MockWBus {
     }
 };
 
-struct Box {
-    MockWBus bus;
+struct Ownership {
     string owner,pending,code;
     int64_t expires=0;
-    explicit Box(string number):owner(number){}
+    explicit Ownership(string number):owner(number){}
+    template<typename Save>
+    string change(bool sms,const string& c,int64_t now,unsigned random,Save save) {
+        if(!sms) return "ERR SMS ONLY";
+        if(c=="PHONE") return "OWNER "+owner;
+        if(c=="PHONE CANCEL"){pending.clear();return "CANCELLED";}
+        if(c.rfind("PHONE ",0)==0 && phone(c.substr(6))) {
+            pending=c.substr(6);
+            code=to_string(100000+random%900000);
+            expires=now+300;
+            return "NEW "+pending+" reply CONFIRM "+code+" within 5 min";
+        }
+        if(c.rfind("CONFIRM ",0)==0 && !pending.empty()) {
+            string next=pending;
+            pending.clear();
+            if(now>=expires || c.substr(8)!=code) return "ERR CONFIRM";
+            if(!save(next)) return "ERR STORAGE";
+            owner=next;
+            return "OWNER "+owner;
+        }
+        return "ERR PHONE +79991234567";
+    }
+};
+
+struct Box : Ownership {
+    MockWBus bus;
+    using Ownership::Ownership;
     template<typename Save>
     string handle(bool sms,const string& sender,string c,int64_t now,unsigned random,Save save) {
         if(sms && sender!=owner) return "";
@@ -109,24 +134,7 @@ struct Box {
         string r;
         if(!commandText(c)) r="ERR FORMAT";
         else if(c.rfind("PHONE",0)==0 || c.rfind("CONFIRM",0)==0) {
-            if(!sms) return "MOCK ERR SMS ONLY";
-            if(c=="PHONE") return "MOCK OWNER "+owner;
-            if(c=="PHONE CANCEL"){pending.clear();return "MOCK CANCELLED";}
-            if(c.rfind("PHONE ",0)==0 && phone(c.substr(6))) {
-                pending=c.substr(6);
-                code=to_string(100000+random%900000);
-                expires=now+300;
-                return "MOCK NEW "+pending+" reply CONFIRM "+code+" within 5 min";
-            }
-            if(c.rfind("CONFIRM ",0)==0 && !pending.empty()) {
-                string next=pending;
-                pending.clear();
-                if(now>=expires || c.substr(8)!=code) return "MOCK ERR CONFIRM";
-                if(!save(next)) return "MOCK ERR STORAGE";
-                owner=next;
-                return "MOCK OWNER "+owner;
-            }
-            return "MOCK ERR PHONE +79991234567";
+            return "MOCK "+change(sms,c,now,random,save);
         } else r=bus.run(c,now);
         return "MOCK "+r+" "+bus.state(now);
     }

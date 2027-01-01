@@ -7,3 +7,6 @@
 *.elf
 *.map
 .DS_Store
+/build-real/
+/sdkconfig.real
+/sdkconfig.real.old

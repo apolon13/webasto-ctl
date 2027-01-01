@@ -23,7 +23,18 @@
 #include "cxx_include/esp_modem_dte.hpp"
 #include "cxx_include/esp_modem_api.hpp"
 
+#ifdef CONFIG_WEB_REAL
+#include "eucd.hpp"
+#include "wbus_uart.hpp"
+static wbus::Uart heaterPort;
+static wbus::Live<wbus::Uart> ctl(heaterPort,config::owner);
+#define BOX_PREFIX "WBUS "
+static constexpr char journal[]="logReal";
+#else
 static Controller ctl(config::owner);
+#define BOX_PREFIX "MOCK "
+static constexpr char journal[]="log1";
+#endif
 static nvs_handle_t store;
 static std::atomic<bool> ip{},online{},refresh{};
 static std::atomic<int> signalQ{99},reg{-1};
@@ -45,24 +56,42 @@ static void probe(void*){
 }
 static QueueHandle_t inbox,outbox,receipts;
 enum Source {SMS, MQTT, USB};
-struct Request { Source src; char from[18]; char body[65]; sms_store::Slot slot{}; };
+struct Request { Source src; char from[18]; char body[65]; sms_store::Slot slot{}; int64_t queued=0; };
 struct Reply { char to[18]; char body[161]; sms_store::Slot slot{}; };
+#ifdef CONFIG_WEB_REAL
+static QueueHandle_t stops;
+static int64_t lastStop=-1;
+#endif
+static bool submit(Request& r) {
+#ifdef CONFIG_WEB_REAL
+    r.queued=esp_timer_get_time();
+    if(upper(r.body)=="STOP") return xQueueSend(stops,&r,0)==pdTRUE;
+#endif
+    return xQueueSend(inbox,&r,0)==pdTRUE;
+}
 static int64_t now(){return esp_timer_get_time()/1000000;}
 static void waitms(int n){vTaskDelay(pdMS_TO_TICKS(n));}
 static bool saveOwner(const string& s){
     return nvs_set_str(store,"owner",s.c_str())==ESP_OK && nvs_commit(store)==ESP_OK;
 }
 static void persist(){
-    if(nvs_set_blob(store,"log1",&ctl.data,sizeof ctl.data)!=ESP_OK || nvs_commit(store)!=ESP_OK)
+    if(nvs_set_blob(store,journal,&ctl.data,sizeof ctl.data)!=ESP_OK || nvs_commit(store)!=ESP_OK)
         ESP_LOGE("BOX","journal write failed");
 }
-static string topic(const char* item){return string(config::base)+item;}
+static string topic(const char* item){
+#ifdef CONFIG_WEB_REAL
+    return string(config::base)+"real/"+item;
+#else
+    return string(config::base)+item;
+#endif
+}
 static void publish(const char* key,const string& value){
     if(online && esp_mqtt_client_enqueue(mqtt,topic(key).c_str(),value.c_str(),value.size(),1,0,true)<0)
         ESP_LOGW("BOX","publish failed");
 }
 static void telemetry(){
     const auto& b=ctl.box.bus;
+#ifndef CONFIG_WEB_REAL
     char json[512];
     snprintf(json,sizeof json,
         R"({"mock":true,"model":"%s","state":"%s","seconds":%d,"temp":%d,"mv":%d,"locked":%s,"fault":"%s","last":"%s","starts":%d,"seq":%u,"csq":%d,"lte":%d,"flame":%s,"power":%d,"modeid":%d,"faultid":%d,"recent":%d,"profile":%d,"eventid":%d,"errors":%d,"sim":1})",
@@ -72,6 +101,22 @@ static void telemetry(){
         dashboard::mode(b.mode),dashboard::fault(b.active),dashboard::fault(b.history),
         !ctl.id.writable?0:ctl.id.vent?1:2,dashboard::event(ctl.data.events[(ctl.data.seq-1)%32]),
         int(std::min(8u,unsigned(ctl.data.faults))));
+#else
+    char json[900];
+    auto number=[&](int n){return b.valid?to_string(n):string("null");};
+    int len=snprintf(json,sizeof json,
+        R"({"mock":false,"model":"%s","state":"%s","seconds":%d,"temp":%s,"mv":%s,"locked":%s,"fault":"%s","last":"%s","starts":%d,"seq":%u,"csq":%d,"lte":%d,"flame":%s,"power":null,"modeid":%d,"faultid":%d,"recent":%d,"profile":%d,"eventid":%d,"errors":%d,"sim":0,"valid":%s,"phase":%d,"step":%d,"aux":%s,"owned":%s,"detector":%s,"pump":%s,"fan":%s,"glow":%s,"doser":%s,"preheat":%s,"ptc":%s,"work":%d,"operating":%d,"parkStarts":%d,"auxStarts":%d})",
+        ctl.known()?"EUCD":"UNKNOWN",b.mode.c_str(),b.left(now()),number(b.temp).c_str(),number(b.mv).c_str(),
+        !b.valid?"null":b.locked?"true":"false",b.active.c_str(),b.history.c_str(),b.starts,
+        unsigned(ctl.data.seq),int(signalQ),int(reg),!b.valid?"null":b.flame?"true":"false",
+        dashboard::mode(b.mode),dashboard::fault(b.active),dashboard::fault(b.history),
+        ctl.known()?3:0,dashboard::event(ctl.data.events[(ctl.data.seq-1)%32]),ctl.count(),
+        b.valid?"true":"false",b.phase,b.step,!b.valid?"null":b.aux?"true":"false",b.end?"true":"false",
+        number(b.detector).c_str(),number(b.circulation/2).c_str(),number(b.fan/2).c_str(),
+        number(b.glow/2).c_str(),number(b.doser).c_str(),number(b.preheat).c_str(),number(b.ptc).c_str(),
+        b.work,b.operating,b.parkStarts,b.auxStarts);
+    if(len<0 || len>=int(sizeof json)) return;
+#endif
     publish("state",json);
     printf("BOX %s\n",json);
 }
@@ -86,9 +131,12 @@ static void mqttEvent(void*,esp_event_base_t,int32_t id,void* arg){
        string(e->topic,e->topic_len)!=topic("cmd")) return;
     Request r{MQTT,{},{}};
     string cmd(e->data,e->data_len);
-    if(!commandText(cmd)) { publish("reply","MOCK ERR FORMAT"); return; }
+    if(!commandText(cmd)) { publish("reply",BOX_PREFIX "ERR FORMAT"); return; }
+#ifdef CONFIG_WEB_REAL
+    if(e->dup && upper(cmd)!="STOP") {publish("reply","WBUS ERR DUP");return;}
+#endif
     memcpy(r.body,cmd.data(),cmd.size());
-    if(!xQueueSend(inbox,&r,0)) publish("reply","MOCK ERR BUSY");
+    if(!submit(r)) publish("reply",BOX_PREFIX "ERR BUSY");
 }
 static void network(void*,esp_event_base_t,int32_t id,void*){
     if(id==IP_EVENT_PPP_GOT_IP){ip=true; ESP_LOGI("LINK","PPP connected");}
@@ -171,7 +219,7 @@ static void readSms(DCE& m,const Notice& n){
     r.slot.index=n.index;
     strcpy(r.slot.pdu,pdu.c_str());
     strcpy(r.from,from.c_str()); strcpy(r.body,body.c_str());
-    if(!xQueueSend(inbox,&r,0)) ESP_LOGW("SMS","queue full");
+    if(!submit(r)) ESP_LOGW("SMS","queue full");
 }
 static void modemTask(void*){
     esp_modem_dte_config_t uart=ESP_MODEM_DTE_DEFAULT_CONFIG();
@@ -254,13 +302,23 @@ static void dispatch(const Request& req){
     string cmd=upper(req.body);
     bool sms=req.src==SMS;
     if(sms && ctl.box.owner!=req.from) return;
+#ifdef CONFIG_WEB_REAL
+    auto us=esp_timer_get_time();
+    auto op=cmd.substr(0,cmd.find(' '));
+    if(cmd=="STOP") lastStop=us;
+    bool stale=req.src!=USB && (op=="START" || op=="EXTEND" || op=="CLEAR") &&
+               (req.queued<=lastStop || us-req.queued>10000000);
+#endif
     auto before=ctl.data.seq;
     string result;
     if(cmd=="LINK" && req.src==USB && !config::mqtt){
         probeUntil=int(now())+75;
         result="TLS probe requested";
-    } else if(cmd=="NET") result="MOCK LTE="+to_string(reg.load())+" CSQ="+to_string(signalQ.load())+
+    } else if(cmd=="NET") result=BOX_PREFIX "LTE="+to_string(reg.load())+" CSQ="+to_string(signalQ.load())+
         " PPP="+to_string(ip.load())+" MQTT="+to_string(online.load());
+#ifdef CONFIG_WEB_REAL
+    else if(stale) result="WBUS ERR STALE";
+#endif
     else result=ctl.command(sms,req.from,cmd,now(),esp_random(),saveOwner,req.src==USB);
     if(result.empty()) return;
     if(sms && before==ctl.data.seq && cmd!="LOG" && cmd.rfind("LOG ",0)!=0)
@@ -289,7 +347,7 @@ extern "C" void app_main(){
     else if(err!=ESP_ERR_NVS_NOT_FOUND) ctl.box.owner.clear();
     static Snapshot saved;
     sz=sizeof saved;
-    err=nvs_get_blob(store,"log1",&saved,&sz);
+    err=nvs_get_blob(store,journal,&saved,&sz);
     if(err!=ESP_ERR_NVS_NOT_FOUND) ESP_ERROR_CHECK(err);
     ctl.restore(saved);persist();
     ESP_ERROR_CHECK(esp_netif_init());
@@ -299,7 +357,14 @@ extern "C" void app_main(){
     notices=xQueueCreate(24,sizeof(Notice));
     receipts=xQueueCreate(12,sizeof(Receipt));
     assert(inbox && outbox && notices && receipts);
+#ifdef CONFIG_WEB_REAL
+    stops=xQueueCreate(3,sizeof(Request));
+    assert(stops);
+    heaterPort.begin();
+    ESP_LOGI("BOX","REAL EUCD UART1 TX%d RX%d",CONFIG_WEB_TX,CONFIG_WEB_RX);
+#else
     ESP_LOGI("BOX","MOCK ONLY UART RX17 TX16 MQTT=%d",config::mqtt);
+#endif
     BaseType_t created=xTaskCreate(modemTask,"a7670",12288,nullptr,5,nullptr);
     assert(created==pdPASS);
     int64_t next=0;
@@ -315,22 +380,26 @@ extern "C" void app_main(){
             persist();
             publish("event",ctl.data.events[(ctl.data.seq-1)%32]);
         }
+        Request r{};
+#ifdef CONFIG_WEB_REAL
+        if(xQueueReceive(stops,&r,0)) dispatch(r);
+#endif
         if(ctl.tick(t)){
             persist();refresh=true;
             publish("event",ctl.data.events[(ctl.data.seq-1)%32]);
         }
         if(ctl.box.bus.running() && next>t+15) next=t+15;
         if(refresh.exchange(false)||t>=next){telemetry();next=t+(ctl.box.bus.mode=="OFF"?60:15);}
-        Request r{};
         if(xQueueReceive(inbox,&r,pdMS_TO_TICKS(40))) dispatch(r);
         char c;
-        while(read(STDIN_FILENO,&c,1)==1){
+        for(int i=0;i<65 && read(STDIN_FILENO,&c,1)==1;i++){
             if(c=='\n'||c=='\r'){
                 if(commandText(line)){
                     Request local{USB,{},{}};
                     strcpy(local.body,line.c_str());dispatch(local);
                 }
                 line.clear();
+                break;
             }else if(line.size()<65) line+=c;
         }
     }

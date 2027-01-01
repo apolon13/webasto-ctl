@@ -2,10 +2,12 @@
 #include "controller.hpp"
 namespace dashboard {
 inline int mode(const string& s) {
-    return s=="OFF"?0:s=="STARTING"?1:s=="HEAT"?2:s=="VENT"?3:s=="COOLING"?4:5;
+    return s=="OFF"?0:s=="STARTING"?1:s=="HEAT"?2:s=="VENT"?3:s=="COOLING"?4:
+           s=="AUX"?6:s=="IDLE"?7:s=="LOCKED"?8:s=="STOPPING"?9:5;
 }
 inline int fault(const string& s) {
-    return s=="NONE"?0:s=="LOW_VOLT"?1:s=="IGNITION"?2:3;
+    return s=="NONE"?0:(s=="LOW_VOLT"||s=="0x84")?1:
+           (s=="IGNITION"||s=="0x83"||s=="0x03")?2:s=="UNKNOWN"?4:3;
 }
 inline int event(const string& line) {
     auto has=[&](const char* text){return line.find(text)!=string::npos;};

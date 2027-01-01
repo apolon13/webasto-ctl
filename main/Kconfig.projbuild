@@ -1,0 +1,14 @@
+menu "WebastoBox"
+    config WEB_REAL
+        bool "Real EUCD W-Bus on UART1 (enables physical commands)"
+        default n
+        depends on IDF_TARGET_ESP32
+    config WEB_TX
+        int "W-Bus transceiver TX GPIO"
+        depends on WEB_REAL
+        default 25
+    config WEB_RX
+        int "W-Bus transceiver RX GPIO"
+        depends on WEB_REAL
+        default 26
+endmenu
