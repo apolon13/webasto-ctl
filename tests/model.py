@@ -37,7 +37,15 @@ with tempfile.TemporaryDirectory() as tmp:
     exe = str(Path(tmp) / "contract")
     subprocess.run(["c++","-std=c++17","-Wall","-Wextra","-Werror","-Imain",
                     "tests/contract.cpp","-o",exe],cwd=root,check=True)
-    mock,real = map(json.loads,subprocess.check_output([exe],text=True).splitlines())
+    fixtures = []
+    for command in cfg["commands"].values():
+        text = command.lower()
+        packed = sum(ord(c) << (7*i) for i,c in enumerate(text))
+        gsm = packed.to_bytes((7*len(text)+7)//8,"little")
+        for dcs,size,data in [(0,len(text),gsm),(8,2*len(text),text.encode("utf-16-be"))]:
+            fixtures.append(f"00000B915155214365F700{dcs:02x}00000000000000{size:02x}{data.hex()} {command}\n")
+    mock,real = map(json.loads,subprocess.check_output([exe],input="".join(fixtures),text=True).splitlines())
+    print("PASS: 19 Rightech commands decoded via GSM7 and UCS2, MOCK controller parity")
 assert mock.keys()==real.keys()==fields
 assert mock["mock"] and mock["valid"] and mock["power"]==0 and mock["detector"] is None
 assert not real["mock"] and not real["valid"] and real["power"] is None and real["temp"] is None

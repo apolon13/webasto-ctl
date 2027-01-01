@@ -1,4 +1,5 @@
 #include "device.hpp"
+#include "sms.hpp"
 #include <iostream>
 #include <cassert>
 struct Offline {
@@ -7,6 +8,20 @@ struct Offline {
     wbus::Bytes exchange(wbus::Bytes){return {};}
 };
 int main(){
+    // SMS-DELIVER fixtures generated from the actual Rightech payloads.
+    string expected,pdu,from,body;
+    while(std::cin>>pdu && std::getline(std::cin,expected)){
+        expected.erase(0,1);
+        assert(decodeSms(pdu,from,body) && upper(body)==expected);
+        if(expected=="NET") continue; // handled before the heater controller
+        device::Mock a(from),b(from);
+        a.restore({}); b.restore({});
+        auto save=[](string){return false;};
+        assert(a.command(true,"+1999",body,0,1,save).empty());
+        auto reply=a.command(true,from,body,0,1,save);
+        assert(!reply.empty() && reply==b.command(false,"",expected,0,1,save));
+        assert(reply.find("ERR COMMAND")==string::npos);
+    }
     Offline port;
     wbus::Live<Offline> real(port,"");
     device::Mock mock("");

@@ -1,6 +1,7 @@
 #include "settings.hpp"
 #include "controller.hpp"
 #include "device.hpp"
+#include "faults.hpp"
 #include "sms.hpp"
 #include "storage.hpp"
 #include <atomic>
@@ -361,11 +362,12 @@ static void dispatch(const Request& req){
     else if(req.src==WEB) result=ctl.command(false,"",cmd,now(),0,saveOwner,false,true);
     else result=ctl.command(sms,req.from,cmd,now(),esp_random(),saveOwner,req.src==USB);
     if(result.empty()) return;
+    result=faults::annotate(result,sms);
     if(sms && before==ctl.data.seq && cmd!="LOG" && cmd.rfind("LOG ",0)!=0)
         ctl.record(result.find("ERR ")!=string::npos?"SMS QUERY ERR":"SMS QUERY OK",now());
     if(before!=ctl.data.seq) {
         persist();
-        publish("event",ctl.data.events[(ctl.data.seq-1)%32]);
+        publish("event",faults::annotate(ctl.data.events[(ctl.data.seq-1)%32],false));
     }
     if(req.src==WEB){
         console::finish(req.ticket,result);
@@ -425,13 +427,13 @@ extern "C" void app_main(){
             ctl.record(!receipt.submitted?"SMS SEND FAILED":
                 (receipt.removed?"SMS SUBMITTED DELETED":"SMS SUBMITTED KEPT"),t);
             persist();
-            publish("event",ctl.data.events[(ctl.data.seq-1)%32]);
+            publish("event",faults::annotate(ctl.data.events[(ctl.data.seq-1)%32],false));
         }
         Request r{};
         if(xQueueReceive(stops,&r,0)) dispatch(r);
         if(ctl.tick(t)){
             persist();refresh=true;
-            publish("event",ctl.data.events[(ctl.data.seq-1)%32]);
+            publish("event",faults::annotate(ctl.data.events[(ctl.data.seq-1)%32],false));
         }
         console::update();
         if(ctl.box.bus.running() && next>t+15) next=t+15;

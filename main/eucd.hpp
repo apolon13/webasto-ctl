@@ -1,5 +1,6 @@
 #pragma once
 #include "controller.hpp"
+#include "faults.hpp"
 #include "wbus.hpp"
 #include "web_policy.hpp"
 
@@ -121,7 +122,7 @@ private:
         unknown();
         return "ERR WBUS / PROFILE UNKNOWN";
     }
-    string run(const string& cmd) {
+    string run(const string& cmd,bool sms) {
         auto op=cmd.substr(0,cmd.find(' '));
         if(cmd=="HELP" || cmd=="CAPS")
             return "START 1-30, STOP, EXTEND, STATUS, SENSORS, INFO, STATS, ERRORS, ERROR 1, CLEAR, LOG, PHONE, NET";
@@ -188,8 +189,16 @@ private:
         if(cmd=="DIAG" || cmd=="ERRORS" || op=="ERROR") {
             if(!refreshFaults()) return fail();
             if(op!="ERROR") {
-                string out="stored="+to_string(faults[0])+" active="+b.active;
-                for(size_t j=1;j<faults.size() && out.size()<125;j+=2) out+=" "+hex(faults[j]);
+                string out="stored="+to_string(faults[0])+" active="+faults::describe(b.active,sms);
+                for(size_t j=1;j<faults.size();j+=2){
+                    auto item=" #"+to_string((j+1)/2)+" "+faults::describe(hex(faults[j]),sms);
+                    auto more=" ... ERROR "+to_string((j+1)/2);
+                    if(out.size()+item.size()+(j+2<faults.size()?14u:0u)>(sms?155u:900u)){
+                        out+=more;
+                        break;
+                    }
+                    out+=item;
+                }
                 return out;
             }
             auto arg=cmd.size()>6?cmd.substr(6):"";
@@ -197,7 +206,7 @@ private:
             auto code=faults[2*std::stoi(arg)-1];
             auto d=link.read(86,2,code);
             if(d.size()!=11||d[0]!=code) return fail();
-            return hex(code)+" flags="+hex(d[1])+" count="+to_string(d[2])+" state="+hex(d[3])+
+            return faults::describe(hex(code),sms)+" flags="+hex(d[1])+" count="+to_string(d[2])+" state="+hex(d[3])+
                  " "+to_string(d[5]-50)+"C "+to_string(word(d,6))+"mV "+to_string(word(d,8))+"h"+to_string(d[10])+"m";
         }
         if(cmd=="SENSORS"||cmd=="POWER"||cmd=="ACTUATORS")
@@ -299,7 +308,7 @@ public:
             return string("WBUS ")+data.events[(data.seq-std::stoi(arg))%32];
         }
         bool priv=op=="PHONE"||op=="CONFIRM";
-        string out=priv?box.change(sms,cmd,t,nonce,save):run(cmd);
+        string out=priv?box.change(sms,cmd,t,nonce,save):run(cmd,sms);
         if(priv || op=="START" || op=="STOP" || op=="EXTEND" || op=="CLEAR" || out.rfind("ERR",0)==0)
             record(string(web?"WEB ":usb?"USB ":sms?"SMS ":"MQTT ")+op+(out.rfind("ERR",0)==0?" ERR":" OK"),sec());
         return "WBUS "+out;

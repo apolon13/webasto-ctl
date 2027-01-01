@@ -88,7 +88,13 @@ int main(int argc,char**) {
     bus.mv=11000;cmd("START");bus.mv=12490;
     bus.fault=2;cmd("START");cmd("CLEAR");assert(!bus.clear);
     bus.fault=1;
-    assert(cmd("ERROR 1").find("0x83")!=string::npos);
+    assert(cmd("ERROR 1").find("0x83 (Потеря пламени)")!=string::npos);
+    assert(cmd("ERRORS").find("#2 0x03 (Потеря пламени)")!=string::npos);
+    auto sms=c.command(true,"+15551234567","errors",0,1,[](string){return false;});
+    assert(sms.find("0x83 (Flame lost)")!=string::npos && sms.size()<=160);
+    assert(faults::annotate("phase=0x03 fault=0x84",true)=="phase=0x03 fault=0x84 (Low voltage)");
+    assert(faults::annotate("MOCK LOW_VOLT",false)=="MOCK LOW_VOLT (Низкое напряжение)");
+    assert(faults::describe("0xFF",true)=="0xFF (unknown code)");
     assert(cmd("ERROR 2").find("11990mV")!=string::npos);
     assert(cmd("CLEAR")=="WBUS OK CLEARED" && bus.clear==1);
     assert(cmd("STATS").find("park=1520")!=string::npos);
