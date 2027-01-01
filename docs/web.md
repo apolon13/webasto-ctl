@@ -43,3 +43,17 @@ curl -H 'X-Box: 1' "http://192.168.4.1/result?id=$id"
 ```
 
 Терминал принимает байты группы и индекса или полный F4 с длиной и XOR. Ответ содержит TX, WIRE с эхом и DATA. На MOCK моделируются 50 05, 51 0B и 56 01. На EUCD доступны проверенные чтения из [списка](../main/web_policy.hpp), включая 56 02 с номером кода. Операции записи проходят через /cmd. Когда приближается Keep Alive, драйвер может вернуть ERR BUSY. Единственный владелец UART выполняет все запросы последовательно.
+
+## ESP32-C3 с собственным USB Serial/JTAG
+
+Для этой платы есть отдельная сборка MOCK без задачи модема. Используйте ESP-IDF 5.3.2 с компилятором riscv32-esp-elf, локальным main/settings.hpp и ключами из раздела сборки. Файл sdkconfig.defaults.esp32c3 выбирает встроенную USB-консоль. При переходе между платами используйте раздельные каталоги сборки и конфигурации.
+
+```sh
+mkdir -p build/c3
+python3 tools/console_keys.py
+idf.py -B build/c3 -D SDKCONFIG="$PWD/build/c3/sdkconfig" -D IDF_TARGET=esp32c3 build
+idf.py -B build/c3 -D SDKCONFIG="$PWD/build/c3/sdkconfig" -p "$ESP_PORT" flash
+python3 tools/mock_bridge.py "$ESP_PORT"
+```
+
+Дождитесь MOCK verified и MQTT subscribed. В Rightech выполните «Веб-пульт на 30 минут», затем «Статус веб-пульта». На ESP32-C3 ревизии 0.4 с флеш-памятью 4 МБ подтверждён ответ MOCK WEB ON с адресом точки доступа и остатком времени. Поддержка реального W-Bus по-прежнему рассчитана на классический ESP32.

@@ -147,6 +147,10 @@ static void cloud(){
     ESP_ERROR_CHECK(esp_mqtt_client_register_event(mqtt,MQTT_EVENT_ANY,mqttEvent,nullptr));
     ESP_ERROR_CHECK(esp_mqtt_client_start(mqtt));
 }
+struct Receipt {bool submitted,removed;};
+struct Notice { char mem[3]; int index; };
+static QueueHandle_t notices;
+#ifndef CONFIG_IDF_TARGET_ESP32C3
 using esp_modem::command_result;
 using esp_modem::modem_mode;
 using esp_modem::DCE;
@@ -154,9 +158,6 @@ static bool at(DCE& m,const string& cmd){
     string out;
     return m.at(cmd,out,2500)==command_result::OK;
 }
-struct Receipt {bool submitted,removed;};
-struct Notice { char mem[3]; int index; };
-static QueueHandle_t notices;
 static command_result incoming(uint8_t* bytes,size_t len){
     string s((char*)bytes,len);
     size_t i=0;
@@ -279,6 +280,7 @@ static void modemTask(void*){
         waitms(2000);
     }
 }
+#endif
 static void dispatch(const Request& req){
     string cmd=upper(req.body);
     bool sms=req.src==SMS;
@@ -356,11 +358,15 @@ extern "C" void app_main(){
 #ifdef CONFIG_WEB_REAL
     heaterPort.begin();
     ESP_LOGI("BOX","REAL EUCD UART1 TX%d RX%d",CONFIG_WEB_TX,CONFIG_WEB_RX);
+#elif CONFIG_IDF_TARGET_ESP32C3
+    ESP_LOGI("BOX","MOCK ONLY ESP32-C3 USB Serial/JTAG, modem disabled");
 #else
     ESP_LOGI("BOX","MOCK ONLY UART RX17 TX16 MQTT=%d",config::mqtt);
 #endif
+#ifndef CONFIG_IDF_TARGET_ESP32C3
     BaseType_t created=xTaskCreate(modemTask,"a7670",12288,nullptr,5,nullptr);
     assert(created==pdPASS);
+#endif
     int64_t next=0;
     string line;
     while(true){
