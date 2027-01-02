@@ -1,5 +1,6 @@
 #pragma once
 #include "wbus.hpp"
+#include "trace.hpp"
 #include "driver/uart.h"
 #include "esp_timer.h"
 #include "esp_rom_sys.h"
@@ -24,6 +25,7 @@ class Uart {
     }
 public:
     int64_t ms() const { return esp_timer_get_time()/1000; }
+    bool initialized() const {return ready;}
     void begin() {
         uart_config_t cfg{};
         cfg.baud_rate=2400;
@@ -55,6 +57,7 @@ public:
         vTaskDelay(1);
         delayUntil(t+50000);
         int n=uart_read_bytes(uart,&b,1,0);
+        trace::append(n==1 && !b?"WBUS WAKE 400 TX 00 ECHO 00":"WBUS WAKE 400 TX 00 no valid echo");
         return (n==0 || (n==1 && b==0)) && !busy();
     }
     Bytes exchange(const Bytes& request) {
@@ -76,6 +79,11 @@ public:
                raw.size()>=request.size()+2+raw[request.size()+1]) break;
         }
         lastTx=ms();
+        trace::wire("TX",request.data(),request.size());
+        size_t echo=raw.size()>=request.size() && !memcmp(raw.data(),request.data(),request.size()) ? request.size():0;
+        if(echo) trace::wire("ECHO",raw.data(),echo);
+        if(raw.size()>echo) trace::wire("RX",raw.data()+echo,raw.size()-echo);
+        else trace::append("WBUS RX timeout");
         return raw;
     }
 };

@@ -1,5 +1,7 @@
 # WebastoBox · ESP32 + A7670E
 
+[Обновление EUCD по Wi-Fi, живой журнал и откат](docs/ota.md)
+
 [Подключение W-Bus на Freelander 2 и проверка через KKL](docs/freelander2-wbus.md) · [Запуск, Keep Alive и проверка пламени](docs/freelander2-cycle.md)
 
 Для штатного отопителя Freelander 2 доступен [драйвер EUCD и инструкция по сборке](docs/esp32-eucd.md). Команды поступают через USB, SMS и MQTT. Обмен с автомобилем проверен через KKL. Испытания ESP32 с преобразователем ещё предстоят. Ниже описан стенд MOCK.

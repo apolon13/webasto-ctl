@@ -41,6 +41,14 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:290px;overflow:auto;b
 <div class="dim">Введите группу и индекс или полный кадр F4 с контрольной суммой. WIRE содержит эхо и ответ.</div>
 <form id="terminal" class="row"><input id="hex" aria-label="Запрос W-Bus" value="50 05" maxlength="64" required autocomplete="off"><button>Прочитать</button></form>
 <div class="row chips" id="presets"></div><pre id="wire">Ожидание запроса</pre></section>
+<section class="wide"><div class="pair"><h2>Диагностика ESP32</h2><button id="pause" type="button">Пауза</button></div>
+<small>Время от загрузки в мс · TX — передача · ECHO — эхо адаптера · RX — ответ на шине</small>
+<pre id="stream">Ожидание журнала…</pre></section>
+<section class="wide"><div class="pair"><h2>Прошивка</h2><b id="version">Получение версии…</b></div>
+<form id="upgrade" hidden><p>Остановите отопитель и дождитесь окончания продувки. Выберите доверенный файл EUCD .bin. Не отключайте питание до перезапуска.</p>
+<div class="row"><input id="image" type="file" accept=".bin" required aria-label="Образ EUCD"><button id="install">Обновить по Wi-Fi</button></div>
+<progress id="progress" max="100" value="0" style="width:100%" hidden></progress></form>
+<p id="outcome" role="status" class="dim"></p></section>
 </main>
 <script>
 'use strict'
@@ -137,7 +145,52 @@ for(const btn of document.querySelectorAll('[data-c]'))btn.onclick=()=>run(btn.d
 $('start').onclick=()=>{if($('minutes').reportValidity())run('START '+$('minutes').value)}
 $('commands').onsubmit=e=>{e.preventDefault();run($('cmd').value)}
 $('terminal').onsubmit=e=>{e.preventDefault();run($('hex').value,true)}
+let paused=false,uploading=false,reading=false
+$('pause').onclick=()=>{paused=!paused;text('pause',paused?'Продолжить':'Пауза')}
+async function service(){
+ if(uploading||reading)return
+ reading=true
+ try{
+  const [,v]=await api('/firmware')
+  text('version',v)
+  $('upgrade').hidden=!v.endsWith(' ready OTA')
+  if(!paused){
+   const [,log]=await api('/logs')
+   if(!paused && !uploading){text('stream',log);$('stream').scrollTop=$('stream').scrollHeight}
+  }
+ }catch{if(!uploading)text('version','Нет связи')}
+ finally{reading=false}
+}
+$('upgrade').onsubmit=e=>{
+ e.preventDefault()
+ const f=$('image').files[0]
+ if(!f||uploading)return
+ if(f.size<1024||f.size>0x1e0000||!f.name.toLowerCase().endsWith('.bin'))return text('outcome','Проверьте размер и расширение файла.')
+ if(!confirm('Установить '+f.name+' и перезагрузить ESP32?'))return
+ uploading=true
+ $('install').disabled=true
+ $('progress').hidden=false
+ $('progress').value=0
+ text('outcome','Проверка состояния и запись…')
+ const x=new XMLHttpRequest()
+ x.open('POST','/ota')
+ x.timeout=135000
+ x.setRequestHeader('X-Box','1')
+ x.setRequestHeader('Content-Type','application/octet-stream')
+ x.upload.onprogress=e=>{if(e.lengthComputable)$('progress').value=100*e.loaded/e.total}
+ x.onloadend=()=>{
+  if(x.status===202)text('outcome','Файл принят. После перезагрузки дождитесь MQTT, снова включите веб-пульт и проверьте версию.')
+  else{
+   text('outcome',x.responseText||'Нет подтверждения. Проверьте соединение и версию перед повтором.')
+   uploading=false
+   $('install').disabled=false
+  }
+ }
+ x.send(f)
+}
+setInterval(service,1200)
 async function poll(){
+ if(uploading){setTimeout(poll,1500);return}
  try{draw(JSON.parse((await api('/state'))[1]))}
  catch{
   live=false;$('start').disabled=true;text('mode','Нет связи с ESP32');text('fresh','Показания недоступны')

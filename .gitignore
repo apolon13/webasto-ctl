@@ -12,3 +12,7 @@
 /sdkconfig.real.old
 /main/web_key.hpp
 /main/bridge_key.hpp
+
+/build-ota/
+/sdkconfig.ota*
+!/sdkconfig.ota.defaults

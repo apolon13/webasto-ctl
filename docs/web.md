@@ -1,5 +1,7 @@
 # Веб-пульт ESP32
 
+[Обновление EUCD по Wi-Fi, живой журнал и откат](ota.md)
+
 ## Запуск
 
 В Rightech откройте «Объекты → WebastoBox → Действия → Веб-пульт на 30 минут». Команда WEB ON отправляется без retain в webasto/box01/web/cmd. Дождитесь WEB ON в webasto/box01/web/reply после WEB STARTING. Для проверки используйте WEB STATUS. Повторный запуск в течение сеанса не продлевает его.

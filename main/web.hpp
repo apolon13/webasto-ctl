@@ -90,6 +90,7 @@ static esp_err_t respond(httpd_req_t* r,const char* text,const char* status="200
     httpd_resp_set_status(r,status);
     return httpd_resp_sendstr(r,text);
 }
+#include "upload.hpp"
 static esp_err_t handle(httpd_req_t* r){
     uint32_t gen=generation.load();
     if(!current(gen) || !header(r,"Host","192.168.4.1")) return ESP_FAIL;
@@ -104,6 +105,11 @@ static esp_err_t handle(httpd_req_t* r){
     httpd_resp_set_type(r,"text/plain; charset=utf-8");
     // No CORS. A cross-origin browser cannot send this header without a preflight.
     if(!header(r,"X-Box","1")) return respond(r,"Forbidden","403 Forbidden");
+    if(!strcmp(r->uri,"/firmware")) return firmware(r);
+    if(!strcmp(r->uri,"/logs")) return respond(r,trace::read().c_str());
+#ifdef BOX_WIFI_UPDATE
+    if(!strcmp(r->uri,"/ota") && r->method==HTTP_POST) return upload(r,gen);
+#endif
     if(!strcmp(r->uri,"/state")){
         lastView=ms();
         watched=gen;
@@ -144,16 +150,16 @@ static esp_err_t handle(httpd_req_t* r){
 static bool listen(httpd_handle_t& server){
     httpd_config_t config=HTTPD_DEFAULT_CONFIG();
     config.max_open_sockets=3;
-    config.stack_size=6144;
+    config.stack_size=12288;
     config.lru_purge_enable=true;
     config.open_fn=localOnly;
     config.recv_wait_timeout=2;
     config.send_wait_timeout=2;
     if(httpd_start(&server,&config)!=ESP_OK) return false;
-    for(auto uri:{"/","/state","/result","/cmd","/wbus"}){
+    for(auto uri:{"/","/state","/result","/cmd","/wbus","/logs","/firmware","/ota"}){
         httpd_uri_t u{};
         u.uri=uri;
-        u.method=(!strcmp(uri,"/cmd")||!strcmp(uri,"/wbus"))?HTTP_POST:HTTP_GET;
+        u.method=(!strcmp(uri,"/cmd")||!strcmp(uri,"/wbus")||!strcmp(uri,"/ota"))?HTTP_POST:HTTP_GET;
         u.handler=handle;
         if(httpd_register_uri_handler(server,&u)!=ESP_OK) return false;
     }

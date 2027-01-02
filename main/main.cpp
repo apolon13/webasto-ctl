@@ -94,6 +94,8 @@ static void publish(const char* key,const string& value){
 static string stateJson(){
     return device::state(ctl,now(),signalQ.load(),reg.load());
 }
+#include "trace.hpp"
+#include "update.hpp"
 #include "web.hpp"
 static void telemetry(){
     auto json=stateJson();
@@ -375,7 +377,10 @@ static void dispatch(const Request& req){
                (req.queued<=lastStop || us-req.queued>10000000);
     auto before=ctl.data.seq;
     string result;
-    if(op=="WEB") result=BOX_PREFIX "ERR MQTT ONLY";
+    if(op=="STOP") update::cancelled=true;
+    if((update::pending || update::busy) && (op=="START" || op=="EXTEND" || op=="CLEAR"))
+        result=BOX_PREFIX "ERR OTA BUSY";
+    else if(op=="WEB") result=BOX_PREFIX "ERR MQTT ONLY";
     else if(cmd=="LINK" && req.src==USB && !config::mqtt){
         probeUntil=int(now())+75;
         result="TLS probe requested";
@@ -408,6 +413,8 @@ static void dispatch(const Request& req){
     telemetry();
 }
 extern "C" void app_main(){
+    trace::begin();
+    update::begin();
     ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(nvs_open("heater1",NVS_READWRITE,&store));
     char owner[18]{};
@@ -459,6 +466,7 @@ extern "C" void app_main(){
             persist();refresh=true;
             publish("event",faults::annotate(ctl.data.events[(ctl.data.seq-1)%32],false));
         }
+        update::step();
         console::update();
         bool off=ctl.box.bus.mode=="OFF" && !ctl.box.bus.running();
         bool web=console::phase!=console::OFF;

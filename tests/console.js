@@ -36,5 +36,29 @@ assert.equal(nodes.start.disabled,true)
  await world.run('50 05',true)
  assert.deepEqual(requests,[['/cmd','STATUS'],['/result?id=11',undefined],['/wbus','50 05'],['/result?id=11',undefined]])
  assert.match(nodes.wire.textContent,/MOCK OK/)
+ world.fetch=async (url,opt)=>{
+  assert.equal(opt.headers['X-Box'],'1')
+  return {ok:true,status:200,text:async()=>url==='/firmware'?'EUCD-ota.2 ota_1 ready OTA':'12 WBUS ECHO F4'}
+ }
+ await world.service()
+ assert.equal(nodes.upgrade.hidden,false)
+ assert.match(nodes.stream.textContent,/WBUS ECHO/)
+ const bin={name:'webasto.bin',size:1253840}
+ nodes.image.files=[bin]
+ world.confirm=()=>true
+ world.XMLHttpRequest=class {
+  constructor(){this.upload={};this.headers={}}
+  open(method,url){assert.equal(method,'POST');assert.equal(url,'/ota')}
+  setRequestHeader(k,v){this.headers[k]=v}
+  send(body){
+   assert.equal(body,bin)
+   assert.deepEqual(this.headers,{'X-Box':'1','Content-Type':'application/octet-stream'})
+   this.status=202
+   this.onloadend()
+  }
+ }
+ nodes.upgrade.onsubmit({preventDefault(){}})
+ assert.match(nodes.outcome.textContent,/Файл принят/)
+ console.log('PASS: live logs, OTA upload headers and reboot notice')
  console.log('PASS: offline console, faults, stale state, commands and W-Bus tickets')
 })()
